@@ -135,12 +135,21 @@ export const LeadRecordSchema = z
           message: "Opted-out lead must not retain an active follow-up.",
         });
       }
-    } else if (lead.optedOutAt !== null) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["optedOutAt"],
-        message: "Active lead must not have optedOutAt set.",
-      });
+    } else {
+      if (lead.optedOutAt !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["optedOutAt"],
+          message: "Active lead must not have optedOutAt set.",
+        });
+      }
+      if (lead.optOutReason !== null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["optOutReason"],
+          message: "Active lead must not have optOutReason set.",
+        });
+      }
     }
   });
 
@@ -311,6 +320,7 @@ export const AiSuggestionSchema = z
     if (s.status === "succeeded") {
       if (
         s.errorCode !== null ||
+        s.errorMessage !== null ||
         s.aiSummary === null ||
         s.aiInterestLevel === null ||
         s.aiSuggestedAction === null
@@ -318,7 +328,7 @@ export const AiSuggestionSchema = z
         ctx.addIssue({
           code: "custom",
           message:
-            "Succeeded AI suggestion requires summary, interest, action, and no errorCode.",
+            "Succeeded AI suggestion requires summary, interest, action, and null error fields.",
         });
       }
     } else if (
@@ -327,11 +337,14 @@ export const AiSuggestionSchema = z
       s.aiInterestLevel !== null ||
       s.aiSuggestedAction !== null ||
       s.aiSuggestedFollowUpAt !== null ||
-      s.aiFollowUpSourcePhrase !== null
+      s.aiFollowUpSourcePhrase !== null ||
+      s.followUpDroppedUngrounded ||
+      s.followUpNeedsManualTime
     ) {
       ctx.addIssue({
         code: "custom",
-        message: "Failed AI suggestion must contain errorCode and no AI fields.",
+        message:
+          "Failed AI suggestion must contain errorCode, no AI fields, and false grounding flags.",
       });
     }
 
@@ -346,27 +359,92 @@ export const AiSuggestionSchema = z
       });
     }
 
-    if (s.reviewStatus === "pending" || s.reviewStatus === "dismissed") {
+    if (
+      s.followUpNeedsManualTime &&
+      (s.status !== "succeeded" ||
+        s.aiSuggestedFollowUpAt !== null ||
+        s.aiFollowUpSourcePhrase === null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["followUpNeedsManualTime"],
+        message:
+          "followUpNeedsManualTime requires succeeded status, null timestamp, and supporting evidence.",
+      });
+    }
+
+    if (
+      s.followUpDroppedUngrounded &&
+      (s.status !== "succeeded" ||
+        s.aiSuggestedFollowUpAt !== null ||
+        s.aiFollowUpSourcePhrase !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["followUpDroppedUngrounded"],
+        message:
+          "followUpDroppedUngrounded requires succeeded status, null timestamp, and null evidence.",
+      });
+    }
+
+    if (s.reviewStatus === "pending") {
       if (
         s.reviewedSummary !== null ||
         s.reviewedInterestLevel !== null ||
-        s.reviewedNextAction !== null
+        s.reviewedNextAction !== null ||
+        s.reviewedFollowUpAt !== null ||
+        s.reviewedAt !== null ||
+        s.wasEdited
       ) {
         ctx.addIssue({
           code: "custom",
-          message: "Pending or dismissed suggestions cannot store reviewed fields.",
+          message:
+            "Pending suggestion must have null reviewed fields, null reviewedAt, and wasEdited=false.",
+        });
+      }
+    } else if (s.reviewStatus === "dismissed") {
+      if (
+        s.status !== "succeeded" ||
+        s.reviewedSummary !== null ||
+        s.reviewedInterestLevel !== null ||
+        s.reviewedNextAction !== null ||
+        s.reviewedFollowUpAt !== null ||
+        s.reviewedAt === null ||
+        s.wasEdited
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Dismissed suggestion requires succeeded status, null reviewed fields, reviewedAt, and wasEdited=false.",
+        });
+      }
+    } else if (s.reviewStatus === "accepted") {
+      if (
+        s.status !== "succeeded" ||
+        s.reviewedSummary === null ||
+        s.reviewedInterestLevel === null ||
+        s.reviewedNextAction === null ||
+        s.reviewedAt === null ||
+        s.wasEdited
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Accepted suggestion requires succeeded status, reviewed fields, reviewedAt, and wasEdited=false.",
         });
       }
     } else if (
+      s.status !== "succeeded" ||
       s.reviewedSummary === null ||
       s.reviewedInterestLevel === null ||
       s.reviewedNextAction === null ||
-      s.reviewedAt === null
+      s.reviewedAt === null ||
+      !s.wasEdited
     ) {
       ctx.addIssue({
         code: "custom",
         message:
-          "Accepted or edited suggestions require reviewedSummary, reviewedInterestLevel, reviewedNextAction, and reviewedAt.",
+          "Edited suggestion requires succeeded status, reviewed fields, reviewedAt, and wasEdited=true.",
       });
     }
   });

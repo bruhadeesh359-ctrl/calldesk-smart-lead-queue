@@ -1,16 +1,20 @@
 import "server-only";
 import { z } from "zod";
 
-const ServerEnvSchema = z.object({
+const SupabaseEnvSchema = z.object({
+  SUPABASE_URL: z.url({ message: "SUPABASE_URL must be a valid URL" }),
+  SUPABASE_SECRET_KEY: z
+    .string()
+    .trim()
+    .min(1, "SUPABASE_SECRET_KEY is required"),
+});
+
+const ServerEnvSchema = SupabaseEnvSchema.extend({
   APP_PIN: z.string().min(1, "APP_PIN is required"),
   SESSION_SECRET: z
     .string()
     .min(32, "SESSION_SECRET must be at least 32 characters"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
-  SUPABASE_URL: z.string().url("SUPABASE_URL must be a valid URL"),
-  SUPABASE_SERVICE_ROLE_KEY: z
-    .string()
-    .min(1, "SUPABASE_SERVICE_ROLE_KEY is required"),
   AI_MODE: z.enum(["gemini", "mock"]).default("gemini"),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().trim().min(1).optional(),
@@ -22,12 +26,56 @@ const ServerEnvSchema = z.object({
   APP_TIMEZONE: z.string().trim().min(1).default("Asia/Kolkata"),
 });
 
+export type SupabaseEnv = z.infer<typeof SupabaseEnvSchema>;
 export type ServerEnv = z.infer<typeof ServerEnvSchema>;
 
 let cachedEnv: ServerEnv | null = null;
+let cachedSupabaseEnv: SupabaseEnv | null = null;
+
+function formatSafeEnvIssues(error: z.ZodError): string {
+  // Emit ONLY variable names and generic validation messages — never raw values.
+  return error.issues
+    .map((issue) => {
+      const key = issue.path.join(".") || "env";
+      return `${key}: ${issue.message}`;
+    })
+    .join("; ");
+}
 
 /**
- * Validates and returns server-only environment variables lazily at runtime.
+ * Validates and returns Supabase-only server environment variables lazily.
+ * Safe for routes/modules that only need database configuration without leaking
+ * or echoing secret values.
+ */
+export function getSupabaseEnv(
+  source: NodeJS.ProcessEnv = process.env,
+): SupabaseEnv {
+  if (source === process.env && cachedSupabaseEnv) {
+    return cachedSupabaseEnv;
+  }
+  const parsed = SupabaseEnvSchema.safeParse({
+    SUPABASE_URL: source.SUPABASE_URL,
+    SUPABASE_SECRET_KEY: source.SUPABASE_SECRET_KEY,
+  });
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid Supabase environment configuration: ${formatSafeEnvIssues(parsed.error)}`,
+    );
+  }
+  const protocol = new URL(parsed.data.SUPABASE_URL).protocol;
+  if (protocol !== "https:" && protocol !== "http:") {
+    throw new Error(
+      "Invalid Supabase environment configuration: SUPABASE_URL must use http or https protocol",
+    );
+  }
+  if (source === process.env) {
+    cachedSupabaseEnv = parsed.data;
+  }
+  return parsed.data;
+}
+
+/**
+ * Validates and returns all server-only environment variables lazily at runtime.
  * Never throws at module import time so `next build` can succeed without secrets.
  */
 export function getServerEnv(): ServerEnv {
@@ -36,10 +84,15 @@ export function getServerEnv(): ServerEnv {
   }
   const parsed = ServerEnvSchema.safeParse(process.env);
   if (!parsed.success) {
-    const missing = parsed.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; ");
-    throw new Error(`Invalid server environment configuration: ${missing}`);
+    throw new Error(
+      `Invalid server environment configuration: ${formatSafeEnvIssues(parsed.error)}`,
+    );
+  }
+  const protocol = new URL(parsed.data.SUPABASE_URL).protocol;
+  if (protocol !== "https:" && protocol !== "http:") {
+    throw new Error(
+      "Invalid server environment configuration: SUPABASE_URL must use http or https protocol",
+    );
   }
   cachedEnv = parsed.data;
   return cachedEnv;

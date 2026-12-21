@@ -265,6 +265,12 @@ describe("AI suggestion schemas and status isolation", () => {
     expect(
       AiSuggestionSchema.safeParse({
         ...baseSuggestion,
+        errorMessage: "Stale error text must be null on succeeded run",
+      }).success,
+    ).toBe(false);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
         status: "failed",
         errorCode: "QUOTA_EXCEEDED",
       }).success,
@@ -288,6 +294,118 @@ describe("AI suggestion schemas and status isolation", () => {
         reviewedAt: null,
       }).success,
     ).toBe(true);
+
+    // Failed run cannot be dismissed, accepted, edited, or carry grounding flags.
+    const validFailed = {
+      ...baseSuggestion,
+      status: "failed" as const,
+      errorCode: "QUOTA_EXCEEDED",
+      aiSummary: null,
+      aiInterestLevel: null,
+      aiSuggestedAction: null,
+      aiSuggestedFollowUpAt: null,
+      aiFollowUpSourcePhrase: null,
+      followUpDroppedUngrounded: false,
+      followUpNeedsManualTime: false,
+      reviewStatus: "pending" as const,
+      reviewedSummary: null,
+      reviewedInterestLevel: null,
+      reviewedNextAction: null,
+      reviewedFollowUpAt: null,
+      wasEdited: false,
+      reviewedAt: null,
+    };
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...validFailed,
+        reviewStatus: "dismissed",
+        reviewedAt: "2026-12-21T15:35:00.000Z",
+      }).success,
+    ).toBe(false);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...validFailed,
+        followUpDroppedUngrounded: true,
+      }).success,
+    ).toBe(false);
+
+    // followUpNeedsManualTime requires null timestamp + evidence.
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        aiSuggestedFollowUpAt: null,
+        aiFollowUpSourcePhrase: "tomorrow morning",
+        followUpNeedsManualTime: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        aiSuggestedFollowUpAt: null,
+        aiFollowUpSourcePhrase: null,
+        followUpNeedsManualTime: true,
+      }).success,
+    ).toBe(false);
+
+    // followUpDroppedUngrounded requires null timestamp + null evidence.
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        aiSuggestedFollowUpAt: null,
+        aiFollowUpSourcePhrase: null,
+        followUpDroppedUngrounded: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        aiSuggestedFollowUpAt: null,
+        aiFollowUpSourcePhrase: "hallucinated phrase",
+        followUpDroppedUngrounded: true,
+      }).success,
+    ).toBe(false);
+
+    // Dismissed succeeded suggestion requires reviewedAt and wasEdited=false.
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        reviewStatus: "dismissed",
+        reviewedSummary: null,
+        reviewedInterestLevel: null,
+        reviewedNextAction: null,
+        reviewedFollowUpAt: null,
+        reviewedAt: "2026-12-21T15:35:00.000Z",
+        wasEdited: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        reviewStatus: "dismissed",
+        reviewedSummary: null,
+        reviewedInterestLevel: null,
+        reviewedNextAction: null,
+        reviewedFollowUpAt: null,
+        reviewedAt: null,
+        wasEdited: false,
+      }).success,
+    ).toBe(false);
+
+    // Edited must have wasEdited=true; accepted must have wasEdited=false.
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        reviewStatus: "edited",
+        wasEdited: false,
+      }).success,
+    ).toBe(false);
+    expect(
+      AiSuggestionSchema.safeParse({
+        ...baseSuggestion,
+        reviewStatus: "accepted",
+        wasEdited: true,
+      }).success,
+    ).toBe(false);
   });
 
   it("excludes lead status and opt-out fields from ReviewAiSuggestionInputSchema", () => {
