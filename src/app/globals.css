@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Typography */
+  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Core Fintech Neutrals */
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+
+  /* Deep Navy Typography */
+  --color-navy: #0f172a;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748b;
+
+  /* Subtle Blue Brand Accent */
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
+  --color-accent-soft: #eff6ff;
+  --color-accent-border: #bfdbfe;
+
+  /* Restrained Semantic Status & Interest Tokens */
+  --color-overdue-fg: #b91c1c;
+  --color-overdue-bg: #fef2f2;
+  --color-overdue-border: #fecaca;
+
+  --color-interested-fg: #047857;
+  --color-interested-bg: #ecfdf5;
+  --color-interested-border: #a7f3d0;
+
+  --color-hot-fg: #c2410c;
+  --color-hot-bg: #fff7ed;
+  --color-hot-border: #fed7aa;
+
+  --color-warm-fg: #b45309;
+  --color-warm-bg: #fffbeb;
+  --color-warm-border: #fde68a;
+
+  --color-cold-fg: #475569;
+  --color-cold-bg: #f1f5f9;
+  --color-cold-border: #cbd5e1;
+
+  --color-mock-fg: #92400e;
+  --color-mock-bg: #fffbeb;
+  --color-mock-border: #fde68a;
+
+  /* Subtle Elevation */
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04);
+  --shadow-drawer: -8px 0 24px -4px rgba(15, 23, 42, 0.08);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-navy);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: var(--color-canvas);
+    color: var(--color-navy);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  button,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
