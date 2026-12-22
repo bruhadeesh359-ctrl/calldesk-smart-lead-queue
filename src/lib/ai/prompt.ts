@@ -12,7 +12,7 @@ Strict grounding rules:
 5. Set interestLevel to "insufficient_evidence" and interestEvidence to null whenever the notes do not clearly justify "hot", "warm", or "cold".
 6. Whenever interestLevel is "hot", "warm", or "cold", copy the exact verbatim supporting phrase from <call_notes> into interestEvidence.
 7. Never turn vague or partial phrases (such as "tomorrow morning", "tomorrow afternoon", "Friday morning", "next week", "later", or "soon") into an invented clock time. In those cases, put the exact verbatim phrase in followUpEvidence and set suggestedFollowUpAt to null.
-8. Only populate suggestedFollowUpAt (ISO-8601 with explicit +05:30 or Z timezone) when <call_notes> clearly specifies both a date and an exact clock time (e.g., "tomorrow at 3:30 PM"). Resolve relative dates strictly in Asia/Kolkata (+05:30) from callOccurredAtIst.
+8. Only populate suggestedFollowUpAt (ISO-8601 with explicit +05:30 or Z timezone) when <call_notes> clearly specifies one unambiguous date AND one exact clock time (e.g., "tomorrow at 3:30 PM"). Resolve relative dates strictly in Asia/Kolkata (+05:30) from callOccurredAtIst. If the date or time is ambiguous, missing, or expressed only as a vague window, set suggestedFollowUpAt to null. Never infer a missing date or time.
 9. Copy followUpEvidence verbatim from <call_notes>. If no follow-up is mentioned, both followUpEvidence and suggestedFollowUpAt must be null.
 10. Write summary in one concise factual sentence (max 160 characters). Write reasoning concisely (max 320 characters). Set suggestedNextAction to null if the notes do not support a concrete next step.
 11. Never recommend automatically changing the lead's official status or scheduling callbacks without telecaller review.`;

@@ -120,7 +120,9 @@ export interface AiGroundingReport {
     | "MISSING_EVIDENCE"
     | "INVALID_TIMESTAMP"
     | "TIMESTAMP_NOT_IN_FUTURE"
-    | "AMBIGUOUS_TIME_PHRASE";
+    | "AMBIGUOUS_DATE_PHRASE"
+    | "AMBIGUOUS_TIME_PHRASE"
+    | "TIMESTAMP_MISMATCH";
   followUpNeedsManualTime: boolean;
   downgradedFields: string[];
 }

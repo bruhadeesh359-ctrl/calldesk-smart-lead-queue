@@ -253,6 +253,67 @@ describe("Grounding and evidence verification", () => {
     expect(grounding.downgradedFields).toEqual([]);
   });
 
+  it("rejects a time-only phrase even when Gemini invents a future date", () => {
+    const input = baseInput({
+      notes: "Customer requested a callback at 3:30 PM.",
+    });
+    const { suggestion, grounding } = verifyAndNormalizeAiOutput(
+      validOutput({
+        followUpEvidence: "callback at 3:30 PM",
+        suggestedFollowUpAt: "2026-12-23T15:30:00+05:30",
+      }),
+      input,
+    );
+
+    expect(suggestion.suggestedFollowUpAt).toBeNull();
+    expect(suggestion.followUpEvidence).toBe("callback at 3:30 PM");
+    expect(grounding.followUpNeedsManualTime).toBe(true);
+    expect(grounding.followUpDroppedReason).toBe("AMBIGUOUS_DATE_PHRASE");
+  });
+
+  it("rejects a Gemini timestamp whose IST date differs from the evidence", () => {
+    const { suggestion, grounding } = verifyAndNormalizeAiOutput(
+      validOutput({
+        suggestedFollowUpAt: "2026-12-24T15:30:00+05:30",
+      }),
+      baseInput(),
+    );
+
+    expect(suggestion.suggestedFollowUpAt).toBeNull();
+    expect(grounding.followUpNeedsManualTime).toBe(true);
+    expect(grounding.followUpDroppedReason).toBe("TIMESTAMP_MISMATCH");
+  });
+
+  it("rejects a Gemini timestamp whose IST clock time differs from the evidence", () => {
+    const { suggestion, grounding } = verifyAndNormalizeAiOutput(
+      validOutput({
+        suggestedFollowUpAt: "2026-12-23T16:00:00+05:30",
+      }),
+      baseInput(),
+    );
+
+    expect(suggestion.suggestedFollowUpAt).toBeNull();
+    expect(grounding.followUpNeedsManualTime).toBe(true);
+    expect(grounding.followUpDroppedReason).toBe("TIMESTAMP_MISMATCH");
+  });
+
+  it("accepts an explicit calendar date and exact 24-hour time", () => {
+    const input = baseInput({
+      notes: "Customer requested a callback on 24 December 2026 at 15:30.",
+    });
+    const { suggestion, grounding } = verifyAndNormalizeAiOutput(
+      validOutput({
+        followUpEvidence: "callback on 24 December 2026 at 15:30",
+        suggestedFollowUpAt: "2026-12-24T15:30:00+05:30",
+      }),
+      input,
+    );
+
+    expect(suggestion.suggestedFollowUpAt).toBe("2026-12-24T10:00:00.000Z");
+    expect(grounding.followUpNeedsManualTime).toBe(false);
+    expect(grounding.followUpDroppedReason).toBeNull();
+  });
+
   it("downgrades unverified interest evidence to insufficient_evidence", () => {
     const { suggestion, grounding } = verifyAndNormalizeAiOutput(
       validOutput({

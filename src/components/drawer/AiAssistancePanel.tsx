@@ -437,7 +437,7 @@ export function AiAssistancePanel({
                 &ldquo;{draft.preview.suggestion.followUpEvidence}&rdquo;
                 {draft.preview.grounding.followUpNeedsManualTime ? (
                   <span className="ml-1 font-medium text-warm-fg">
-                    (choose exact time manually)
+                    (choose exact date and time manually)
                   </span>
                 ) : null}
               </p>
