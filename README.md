@@ -1,10 +1,10 @@
 # CallDesk — Smart Lead Queue
 
-**An AI-assisted telecaller workspace for prioritising follow-ups, recording calls, and reviewing grounded AI suggestions.**
+**An AI-assisted telecaller workspace for prioritising leads, logging call outcomes, managing follow-ups, and reviewing grounded AI suggestions.**
 
 > Built for the Finequs AI Engineer Internship Challenge. CallDesk focuses on one telecaller and one reliable workflow: know who to call next, record what happened, and preserve the context for the next interaction.
 
-**Demo:**Pending deployment  
+**Demo:**  
 **Reviewer access:** A single shared PIN is used. The PIN will be shared privately with reviewers and is not published in this repository.
 
 ---
