@@ -17,9 +17,11 @@ const AuthEnvSchema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
 });
 
-const ServerEnvSchema = SupabaseEnvSchema.extend(AuthEnvSchema.shape).extend({
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+
+const AiEnvSchema = z.object({
   AI_MODE: z.enum(["gemini", "mock"]).default("gemini"),
-  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().trim().optional(),
   GEMINI_MODEL: z.string().trim().min(1).optional(),
   GEMINI_TIMEOUT_MS: z.coerce.number().int().min(3000).max(25000).default(12000),
   ENABLE_AI_FAILURE_SIMULATION: z
@@ -29,6 +31,11 @@ const ServerEnvSchema = SupabaseEnvSchema.extend(AuthEnvSchema.shape).extend({
   APP_TIMEZONE: z.string().trim().min(1).default("Asia/Kolkata"),
 });
 
+const ServerEnvSchema = SupabaseEnvSchema.extend(AuthEnvSchema.shape).extend(
+  AiEnvSchema.shape,
+);
+
+export type AiEnv = z.infer<typeof AiEnvSchema>;
 export type AuthEnv = z.infer<typeof AuthEnvSchema>;
 export type SupabaseEnv = z.infer<typeof SupabaseEnvSchema>;
 export type ServerEnv = z.infer<typeof ServerEnvSchema>;
@@ -36,6 +43,7 @@ export type ServerEnv = z.infer<typeof ServerEnvSchema>;
 let cachedEnv: ServerEnv | null = null;
 let cachedSupabaseEnv: SupabaseEnv | null = null;
 let cachedAuthEnv: AuthEnv | null = null;
+let cachedAiEnv: AiEnv | null = null;
 
 function formatSafeEnvIssues(error: z.ZodError): string {
   // Emit ONLY variable names and generic validation messages — never raw values.
@@ -99,6 +107,33 @@ export function getSupabaseEnv(
   }
   if (source === process.env) {
     cachedSupabaseEnv = parsed.data;
+  }
+  return parsed.data;
+}
+
+/**
+ * Validates and returns AI-only server environment variables lazily.
+ * Never echoes GEMINI_API_KEY or other secret values in errors.
+ */
+export function getAiEnv(source: NodeJS.ProcessEnv = process.env): AiEnv {
+  if (source === process.env && cachedAiEnv) {
+    return cachedAiEnv;
+  }
+  const parsed = AiEnvSchema.safeParse({
+    AI_MODE: source.AI_MODE,
+    GEMINI_API_KEY: source.GEMINI_API_KEY,
+    GEMINI_MODEL: source.GEMINI_MODEL,
+    GEMINI_TIMEOUT_MS: source.GEMINI_TIMEOUT_MS,
+    ENABLE_AI_FAILURE_SIMULATION: source.ENABLE_AI_FAILURE_SIMULATION,
+    APP_TIMEZONE: source.APP_TIMEZONE,
+  });
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid AI environment configuration: ${formatSafeEnvIssues(parsed.error)}`,
+    );
+  }
+  if (source === process.env) {
+    cachedAiEnv = parsed.data;
   }
   return parsed.data;
 }
