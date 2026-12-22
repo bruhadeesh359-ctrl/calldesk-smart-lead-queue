@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { SaveAiReviewResponseDto } from "@/lib/ai/schemas";
 import type { LogCallResponseDto } from "@/lib/db/dto";
 import {
   TABULAR_NUMS_CLASS,
@@ -44,6 +45,7 @@ interface LeadDrawerProps {
   onRetryDetail: () => void;
   onToggleOptOut: (leadId: string, nextOptOut: boolean) => void;
   onCallSaved: (leadId: string, saved: LogCallResponseDto) => void;
+  onAiSuggestionSaved: (leadId: string, saved: SaveAiReviewResponseDto) => void;
   onUnauthorized: () => void;
 }
 
@@ -60,6 +62,7 @@ export function LeadDrawer({
   onRetryDetail,
   onToggleOptOut,
   onCallSaved,
+  onAiSuggestionSaved,
   onUnauthorized,
 }: LeadDrawerProps) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -109,7 +112,11 @@ export function LeadDrawer({
       `[data-drawer-section="${section}"]`,
     );
     if (container && target) {
-      const targetTop = target.offsetTop - 12;
+      const targetTop =
+        target.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop -
+        12;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
     }
   }
@@ -121,14 +128,15 @@ export function LeadDrawer({
     const historyEl = container.querySelector<HTMLElement>(
       '[data-drawer-section="history"]',
     );
-    const threshold = container.scrollTop + 120;
-    const atBottom =
-      container.scrollTop + container.clientHeight >=
-      container.scrollHeight - 8;
+    const containerTop = container.getBoundingClientRect().top;
+    const aiOffset = aiEl ? aiEl.getBoundingClientRect().top - containerTop : Infinity;
+    const historyOffset = historyEl
+      ? historyEl.getBoundingClientRect().top - containerTop
+      : Infinity;
     let nextSection: "log" | "ai" | "history" = "log";
-    if (atBottom || (historyEl && threshold >= historyEl.offsetTop)) {
+    if (historyOffset <= 56) {
       nextSection = "history";
-    } else if (aiEl && threshold >= aiEl.offsetTop) {
+    } else if (aiOffset <= 56) {
       nextSection = "ai";
     }
     setSectionState((prev) =>
@@ -262,7 +270,7 @@ export function LeadDrawer({
             {(
               [
                 { id: "log", label: "Log Call", icon: PhoneCall },
-                { id: "ai", label: "AI Status", icon: Sparkles },
+                { id: "ai", label: "AI Review", icon: Sparkles },
                 {
                   id: "history",
                   label: isLoadingDetail
@@ -320,8 +328,12 @@ export function LeadDrawer({
 
           <div data-drawer-section="ai">
             <AiAssistancePanel
+              key={lead.id}
+              leadId={lead.id}
               latestCall={latestCall}
               latestSuggestion={latestSuggestion}
+              onSuggestionSaved={(saved) => onAiSuggestionSaved(lead.id, saved)}
+              onUnauthorized={onUnauthorized}
             />
           </div>
 

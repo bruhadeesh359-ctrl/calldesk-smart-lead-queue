@@ -17,6 +17,13 @@ import {
 } from "@/lib/domain/time";
 import { applyOptOutTransition } from "@/lib/domain/transitions";
 import type {
+  AiPreviewTokenPayload,
+} from "@/lib/ai/preview-token";
+import type {
+  SaveAiReviewInput,
+  SaveAiReviewResponseDto,
+} from "@/lib/ai/schemas";
+import type {
   LeadDetailDto,
   LogCallResponseDto,
   WorkspaceSnapshotDto,
@@ -66,9 +73,12 @@ export const AI_SUGGESTION_SELECT_COLUMNS = [
   "latency_ms",
   "ai_summary",
   "ai_interest_level",
+  "ai_interest_insufficient",
+  "ai_interest_evidence",
   "ai_suggested_action",
   "ai_suggested_follow_up_at",
   "ai_follow_up_evidence",
+  "ai_reasoning",
   "follow_up_dropped_ungrounded",
   "follow_up_needs_manual_time",
   "review_status",
@@ -125,9 +135,12 @@ interface RawAiSuggestionRow {
   latency_ms: number | null;
   ai_summary: string | null;
   ai_interest_level: string | null;
+  ai_interest_insufficient?: boolean;
+  ai_interest_evidence?: string | null;
   ai_suggested_action: string | null;
   ai_suggested_follow_up_at: string | null;
   ai_follow_up_evidence: string | null;
+  ai_reasoning?: string | null;
   follow_up_dropped_ungrounded: boolean;
   follow_up_needs_manual_time: boolean;
   review_status: string;
@@ -206,11 +219,14 @@ export function mapAiSuggestionRow(row: RawAiSuggestionRow): AiSuggestion {
     latencyMs: row.latency_ms,
     aiSummary: row.ai_summary,
     aiInterestLevel: row.ai_interest_level,
+    aiInterestInsufficient: row.ai_interest_insufficient ?? false,
+    aiInterestEvidence: row.ai_interest_evidence ?? null,
     aiSuggestedAction: row.ai_suggested_action,
     aiSuggestedFollowUpAt: normalizeNullableUtcIso(
       row.ai_suggested_follow_up_at,
     ),
     aiFollowUpSourcePhrase: row.ai_follow_up_evidence,
+    aiReasoning: row.ai_reasoning ?? null,
     followUpDroppedUngrounded: row.follow_up_dropped_ungrounded,
     followUpNeedsManualTime: row.follow_up_needs_manual_time,
     reviewStatus: row.review_status,
@@ -560,4 +576,176 @@ export async function updateLeadOptOut(
   }
 
   return mapLeadRow(updatedRow as unknown as RawLeadRow);
+}
+
+export async function fetchAiSuggestionsForLead(
+  client: SupabaseClient,
+  leadId: string,
+): Promise<AiSuggestion[] | null> {
+  const { data: leadRow, error: leadError } = await client
+    .from("leads")
+    .select("id")
+    .eq("id", leadId)
+    .maybeSingle();
+
+  if (leadError) {
+    throw new Error(
+      `Failed to verify lead (${leadError.code ?? "DB_ERROR"}).`,
+    );
+  }
+  if (!leadRow) {
+    return null;
+  }
+
+  const { data, error } = await client
+    .from("ai_suggestions")
+    .select(AI_SUGGESTION_SELECT_COLUMNS)
+    .eq("lead_id", leadId)
+    .order("created_at", { ascending: false })
+    .order("attempt_number", { ascending: false });
+
+  if (error) {
+    throw new Error(
+      `Failed to fetch AI suggestions (${error.code ?? "DB_ERROR"}).`,
+    );
+  }
+
+  return ((data ?? []) as unknown as RawAiSuggestionRow[]).map(
+    mapAiSuggestionRow,
+  );
+}
+
+function mapAiReviewRpcError(error: {
+  code?: string;
+  message?: string;
+}): DatabaseRpcError {
+  const message = error.message ?? "";
+  const pgCode = error.code ?? "";
+
+  if (message.includes("IDEMPOTENCY_KEY_MISMATCH")) {
+    return new DatabaseRpcError(
+      409,
+      "IDEMPOTENCY_KEY_MISMATCH",
+      "This AI preview was already saved with a different review decision or edited content.",
+      false,
+    );
+  }
+  if (
+    pgCode === "P0002" ||
+    message.includes("LEAD_NOT_FOUND") ||
+    message.includes("CALL_LOG_NOT_FOUND")
+  ) {
+    return new DatabaseRpcError(
+      404,
+      message.includes("CALL_LOG_NOT_FOUND")
+        ? "CALL_LOG_NOT_FOUND"
+        : "LEAD_NOT_FOUND",
+      message.includes("CALL_LOG_NOT_FOUND")
+        ? "Selected call log does not belong to this lead."
+        : "Lead was not found.",
+      false,
+    );
+  }
+  if (
+    pgCode === "22023" ||
+    message.includes("INVALID_REVIEW_") ||
+    message.includes("INVALID_DISMISS_") ||
+    message.includes("INVALID_PREVIEW_") ||
+    message.includes("ai_suggestions_")
+  ) {
+    return new DatabaseRpcError(
+      400,
+      "INVALID_AI_REVIEW",
+      "Reviewed AI values failed validation. Please check your edits and retry.",
+      false,
+    );
+  }
+
+  return new DatabaseRpcError(
+    500,
+    "DATABASE_ERROR",
+    "Unable to save AI review right now. Your edits have been preserved — please retry.",
+    true,
+  );
+}
+
+/**
+ * Persists a human-reviewed AI suggestion atomically via migration 0002's
+ * `public.save_reviewed_ai_suggestion` RPC (exact 22-parameter contract).
+ *
+ * Original AI fields come EXCLUSIVELY from `tokenPayload` (server-verified HMAC token).
+ * `was_edited` and `accepted`/`edited` status are derived inside PostgreSQL.
+ */
+export async function saveReviewedAiSuggestionViaRpc(
+  client: SupabaseClient,
+  tokenPayload: AiPreviewTokenPayload,
+  review: SaveAiReviewInput,
+): Promise<SaveAiReviewResponseDto> {
+  const orig = tokenPayload.suggestion;
+  const isInsufficient = orig.interestLevel === "insufficient_evidence";
+  const normalizedOriginalFollowUp = orig.suggestedFollowUpAt
+    ? new Date(Date.parse(orig.suggestedFollowUpAt)).toISOString()
+    : null;
+  const normalizedReviewedFollowUp =
+    review.action === "dismiss" || review.reviewedFollowUpAt === null
+      ? null
+      : new Date(Date.parse(review.reviewedFollowUpAt)).toISOString();
+
+  const { data, error } = await client.rpc("save_reviewed_ai_suggestion", {
+    p_lead_id: tokenPayload.leadId,
+    p_call_log_id: tokenPayload.callLogId,
+    p_preview_jti: tokenPayload.jti,
+    p_source_mode: tokenPayload.sourceMode,
+    p_model_name: tokenPayload.modelName,
+    p_prompt_version: tokenPayload.promptVersion,
+    p_latency_ms: tokenPayload.latencyMs,
+    p_ai_summary: orig.summary,
+    p_ai_interest_level: isInsufficient ? null : orig.interestLevel,
+    p_ai_interest_insufficient: isInsufficient,
+    p_ai_interest_evidence: isInsufficient ? null : orig.interestEvidence,
+    p_ai_suggested_action: orig.suggestedNextAction,
+    p_ai_suggested_follow_up_at: normalizedOriginalFollowUp,
+    p_ai_follow_up_evidence: orig.followUpEvidence,
+    p_ai_reasoning: orig.reasoning,
+    p_follow_up_dropped_ungrounded:
+      tokenPayload.grounding.followUpDroppedUngrounded,
+    p_follow_up_needs_manual_time:
+      tokenPayload.grounding.followUpNeedsManualTime,
+    p_review_action: review.action === "dismiss" ? "dismissed" : "accepted",
+    p_reviewed_summary:
+      review.action === "dismiss" ? null : review.reviewedSummary,
+    p_reviewed_interest_level:
+      review.action === "dismiss" ? null : review.reviewedInterestLevel,
+    p_reviewed_next_action:
+      review.action === "dismiss" ? null : review.reviewedNextAction,
+    p_reviewed_follow_up_at: normalizedReviewedFollowUp,
+  });
+
+  if (error) {
+    throw mapAiReviewRpcError(error);
+  }
+
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("idempotent_replay" in data) ||
+    !("ai_suggestion" in data)
+  ) {
+    throw new DatabaseRpcError(
+      500,
+      "INVALID_RPC_RESPONSE",
+      "Unexpected response while saving AI review. Your edits are preserved — please retry.",
+      true,
+    );
+  }
+
+  const envelope = data as {
+    idempotent_replay: boolean;
+    ai_suggestion: RawAiSuggestionRow;
+  };
+
+  return {
+    idempotentReplay: Boolean(envelope.idempotent_replay),
+    suggestion: mapAiSuggestionRow(envelope.ai_suggestion),
+  };
 }

@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { AiServiceError } from "@/lib/ai/gemini-client";
+import { createAiPreviewToken } from "@/lib/ai/preview-token";
 import { generateCallSuggestionPreview } from "@/lib/ai/service";
 import { requireSession } from "@/lib/auth/session";
 import { getSupabaseAdminClient } from "@/lib/db/supabase";
 import { CallOutcomeSchema, InterestLevelSchema } from "@/lib/domain/schemas";
+import { getAuthEnv } from "@/lib/env";
 import {
   flattenZodFieldErrors,
   jsonError,
@@ -164,7 +166,23 @@ export async function POST(
       },
     );
 
-    return jsonNoStore(preview, 200);
+    const { SESSION_SECRET } = getAuthEnv();
+    const signed = createAiPreviewToken(
+      {
+        sessionJti: auth.session.jti,
+        preview,
+      },
+      SESSION_SECRET,
+    );
+
+    return jsonNoStore(
+      {
+        ...preview,
+        previewToken: signed.token,
+        previewExpiresAt: signed.expiresAt,
+      },
+      200,
+    );
   } catch (error) {
     if (error instanceof AiServiceError) {
       return jsonError(error.httpStatus, error.code, error.message, {

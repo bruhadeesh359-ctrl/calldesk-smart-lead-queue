@@ -353,7 +353,8 @@ describe("Gemini SDK invocation & error handling (mocked SDK)", () => {
       input: baseInput(),
     });
 
-    expect(result.interestLevel).toBe("warm");
+    expect(result.output.interestLevel).toBe("warm");
+    expect(result.diagnostics.hasUsableText).toBe(true);
     expect(spy).toHaveBeenCalledTimes(1);
     const callArg = spy.mock.calls[0]![0];
     expect(callArg.model).toBe("gemini-4-hydrogen");
@@ -445,7 +446,406 @@ describe("Gemini SDK invocation & error handling (mocked SDK)", () => {
     }
   });
 
-  it("never falls back to mock when AI_MODE=gemini fails or GEMINI_API_KEY is missing", async () => {
+  it("extracts valid JSON from candidates[0].content.parts even when response.text is undefined and skips thought parts", async () => {
+    const json = JSON.stringify(validOutput());
+    const midpoint = Math.floor(json.length / 2);
+    const result = await invokeGeminiStructuredAnalysis({
+      client: makeMockClient(async () => ({
+        text: undefined,
+        modelVersion: "gemini-4-hydrogen",
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                { thought: true, text: "internal reasoning must not be parsed" },
+                { text: json.slice(0, midpoint) },
+                { text: json.slice(midpoint) },
+              ],
+            },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 140,
+          candidatesTokenCount: 95,
+          thoughtsTokenCount: 210,
+          totalTokenCount: 445,
+        },
+      })),
+      model: "gemini-4-hydrogen",
+      timeoutMs: 8000,
+      input: baseInput(),
+    });
+
+    expect(result.output.interestLevel).toBe("warm");
+    expect(result.diagnostics).toEqual({
+      modelVersion: "gemini-4-hydrogen",
+      candidateCount: 1,
+      finishReason: "STOP",
+      promptBlockReason: null,
+      contentPartCount: 3,
+      textPartCount: 2,
+      thoughtPartCount: 1,
+      hasUsableText: true,
+      promptTokenCount: 140,
+      candidatesTokenCount: 95,
+      thoughtsTokenCount: 210,
+      totalTokenCount: 445,
+    });
+  });
+
+  it("classifies empty, missing-content, thought-only, whitespace, safety-blocked, and MAX_TOKENS responses precisely", async () => {
+    const cases: Array<{
+      label: string;
+      response: Record<string, unknown>;
+      expectedCode: string;
+      expectedStatus: number;
+      expectedRetryable: boolean;
+      expectedDiagnostics?: Partial<{
+        candidateCount: number;
+        finishReason: string | null;
+        promptBlockReason: string | null;
+        contentPartCount: number;
+        textPartCount: number;
+        thoughtPartCount: number;
+        hasUsableText: boolean;
+        thoughtsTokenCount: number | null;
+      }>;
+    }> = [
+      {
+        label: "undefined response.text with no candidates",
+        response: { text: undefined },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          candidateCount: 0,
+          contentPartCount: 0,
+          textPartCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "no candidates array entries",
+        response: { candidates: [] },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          candidateCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "candidate without content",
+        response: { candidates: [{ finishReason: "STOP" }] },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          candidateCount: 1,
+          finishReason: "STOP",
+          contentPartCount: 0,
+          textPartCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "candidate with zero parts",
+        response: {
+          candidates: [{ finishReason: "STOP", content: { parts: [] } }],
+        },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          candidateCount: 1,
+          finishReason: "STOP",
+          contentPartCount: 0,
+          textPartCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "thought-only parts",
+        response: {
+          text: undefined,
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ thought: true, text: "PRIVATE_THOUGHT_TEXT" }],
+              },
+            },
+          ],
+          usageMetadata: { thoughtsTokenCount: 320, candidatesTokenCount: 0 },
+        },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          candidateCount: 1,
+          finishReason: "STOP",
+          contentPartCount: 1,
+          textPartCount: 0,
+          thoughtPartCount: 1,
+          hasUsableText: false,
+          thoughtsTokenCount: 320,
+        },
+      },
+      {
+        label: "non-text-only parts",
+        response: {
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{}] },
+            },
+          ],
+        },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          contentPartCount: 1,
+          textPartCount: 0,
+          thoughtPartCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "empty string text",
+        response: { text: "" },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: { textPartCount: 0, hasUsableText: false },
+      },
+      {
+        label: "empty string part text",
+        response: {
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "" }] } }],
+        },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          contentPartCount: 1,
+          textPartCount: 1,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "whitespace-only text",
+        response: {
+          candidates: [
+            { finishReason: "STOP", content: { parts: [{ text: "   \n\t " }] } },
+          ],
+        },
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          contentPartCount: 1,
+          textPartCount: 1,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "prompt safety block",
+        response: {
+          promptFeedback: { blockReason: "SAFETY" },
+          candidates: [],
+        },
+        expectedCode: "AI_BLOCKED",
+        expectedStatus: 422,
+        expectedRetryable: false,
+        expectedDiagnostics: {
+          promptBlockReason: "SAFETY",
+          candidateCount: 0,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "candidate finishReason safety block",
+        response: {
+          candidates: [{ finishReason: "SAFETY" }],
+        },
+        expectedCode: "AI_BLOCKED",
+        expectedStatus: 422,
+        expectedRetryable: false,
+        expectedDiagnostics: {
+          finishReason: "SAFETY",
+          candidateCount: 1,
+          hasUsableText: false,
+        },
+      },
+      {
+        label: "MAX_TOKENS with thought-only output",
+        response: {
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: {
+                parts: [{ thought: true, text: "EXHAUSTED_BUDGET_THOUGHT" }],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 180,
+            candidatesTokenCount: 0,
+            thoughtsTokenCount: 1024,
+            totalTokenCount: 1204,
+          },
+        },
+        expectedCode: "AI_TRUNCATED",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          finishReason: "MAX_TOKENS",
+          thoughtPartCount: 1,
+          textPartCount: 0,
+          hasUsableText: false,
+          thoughtsTokenCount: 1024,
+        },
+      },
+      {
+        label: "MAX_TOKENS with truncated JSON",
+        response: {
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: { parts: [{ text: '{"summary":"cut off' }] },
+            },
+          ],
+        },
+        expectedCode: "AI_TRUNCATED",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          finishReason: "MAX_TOKENS",
+          contentPartCount: 1,
+          textPartCount: 1,
+          hasUsableText: true,
+        },
+      },
+      {
+        label: "invalid JSON with STOP finishReason",
+        response: {
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{ text: "{not valid json" }] },
+            },
+          ],
+        },
+        expectedCode: "AI_INVALID_OUTPUT",
+        expectedStatus: 502,
+        expectedRetryable: true,
+        expectedDiagnostics: {
+          finishReason: "STOP",
+          contentPartCount: 1,
+          textPartCount: 1,
+          hasUsableText: true,
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      let caught: AiServiceError | null = null;
+      try {
+        await invokeGeminiStructuredAnalysis({
+          client: makeMockClient(async () => testCase.response),
+          model: "gemini-4-hydrogen",
+          timeoutMs: 8000,
+          input: baseInput(),
+        });
+      } catch (err) {
+        caught = err as AiServiceError;
+      }
+      expect(caught, testCase.label).toBeInstanceOf(AiServiceError);
+      expect(caught?.code, testCase.label).toBe(testCase.expectedCode);
+      expect(caught?.httpStatus, testCase.label).toBe(testCase.expectedStatus);
+      expect(caught?.retryable, testCase.label).toBe(testCase.expectedRetryable);
+      if (testCase.expectedDiagnostics) {
+        expect(caught?.diagnostics, testCase.label).toMatchObject(
+          testCase.expectedDiagnostics,
+        );
+      }
+    }
+  });
+
+  it("logs only non-sensitive diagnostics on failed Gemini responses and never logs notes or thoughts", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const secretNotePhrase = "PRIVATE_BORROWER_NOTE_SENTINEL";
+    const secretThoughtPhrase = "PRIVATE_MODEL_THOUGHT_SENTINEL";
+    const secretOutputPhrase = "PRIVATE_RAW_OUTPUT_SENTINEL";
+
+    try {
+      await expect(
+        generateCallSuggestionPreview(
+          { leadId: VALID_LEAD_ID, callLogId: VALID_CALL_ID },
+          baseInput({ notes: `Borrower spoke about ${secretNotePhrase}.` }),
+          {
+            env: mockAiEnv,
+            client: makeMockClient(async () => ({
+              modelVersion: "gemini-4-hydrogen",
+              candidates: [
+                {
+                  finishReason: "MAX_TOKENS",
+                  content: {
+                    parts: [
+                      { thought: true, text: secretThoughtPhrase },
+                      { text: `{"summary":"${secretOutputPhrase}` },
+                    ],
+                  },
+                },
+              ],
+              usageMetadata: {
+                promptTokenCount: 150,
+                candidatesTokenCount: 12,
+                thoughtsTokenCount: 1012,
+                totalTokenCount: 1174,
+              },
+            })),
+          },
+        ),
+      ).rejects.toMatchObject({ code: "AI_TRUNCATED" });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const rawLog = String(warnSpy.mock.calls[0]?.[0] ?? "");
+      expect(rawLog).not.toContain(secretNotePhrase);
+      expect(rawLog).not.toContain(secretThoughtPhrase);
+      expect(rawLog).not.toContain(secretOutputPhrase);
+      expect(rawLog).not.toContain("test-fake-gemini-key-not-real");
+
+      const parsed = JSON.parse(rawLog);
+      expect(parsed).toMatchObject({
+        event: "calldesk_ai_preview",
+        sourceMode: "gemini",
+        modelName: "gemini-4-hydrogen",
+        modelVersion: "gemini-4-hydrogen",
+        status: "failed",
+        category: "AI_TRUNCATED",
+        validationPassed: false,
+        candidateCount: 1,
+        finishReason: "MAX_TOKENS",
+        promptBlockReason: null,
+        contentPartCount: 2,
+        textPartCount: 1,
+        thoughtPartCount: 1,
+        hasUsableText: true,
+        promptTokenCount: 150,
+        candidatesTokenCount: 12,
+        thoughtsTokenCount: 1012,
+        totalTokenCount: 1174,
+      });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("never falls back to mock when AI_MODE=gemini returns empty, blocked, truncated, or missing key", async () => {
     await expect(
       generateCallSuggestionPreview(
         { leadId: VALID_LEAD_ID, callLogId: VALID_CALL_ID },
@@ -472,6 +872,20 @@ describe("Gemini SDK invocation & error handling (mocked SDK)", () => {
         },
       ),
     ).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+
+    await expect(
+      generateCallSuggestionPreview(
+        { leadId: VALID_LEAD_ID, callLogId: VALID_CALL_ID },
+        baseInput(),
+        {
+          env: mockAiEnv,
+          client: makeMockClient(async () => ({
+            text: undefined,
+            candidates: [{ finishReason: "STOP", content: { parts: [] } }],
+          })),
+        },
+      ),
+    ).rejects.toMatchObject({ code: "AI_EMPTY_RESPONSE" });
   });
 
   it("returns explicitly labelled non-persisted mock suggestion only when AI_MODE=mock", async () => {
@@ -686,6 +1100,102 @@ describe("Protected AI preview route (/api/leads/[id]/ai-suggestions/preview)", 
     expect(body.suggestion.suggestedFollowUpAt).toBe(
       "2026-12-23T10:00:00.000Z",
     );
+  });
+
+  it("returns no previewToken and writes nothing to Supabase on empty, blocked, or truncated Gemini responses", async () => {
+    const cookie = authCookieHeader();
+    mockSupabaseClient.from.mockImplementation((table: string) => {
+      if (table === "leads") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: VALID_LEAD_ID, interest_level: null },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "call_logs") {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                order: () => ({
+                  limit: async () => ({
+                    data: [
+                      {
+                        id: VALID_CALL_ID,
+                        lead_id: VALID_LEAD_ID,
+                        outcome: "answered",
+                        notes: baseInput().notes,
+                        occurred_at: "2026-12-22T06:00:00+00:00",
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected write/read on table ${table}`);
+    });
+
+    const failureResponses = [
+      {
+        label: "empty",
+        response: { text: undefined, candidates: [{ finishReason: "STOP" }] },
+        expectedStatus: 502,
+        expectedCode: "AI_EMPTY_RESPONSE",
+        expectedRetryable: true,
+      },
+      {
+        label: "safety blocked",
+        response: { promptFeedback: { blockReason: "SAFETY" } },
+        expectedStatus: 422,
+        expectedCode: "AI_BLOCKED",
+        expectedRetryable: false,
+      },
+      {
+        label: "truncated",
+        response: {
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: { parts: [{ thought: true, text: "thinking" }] },
+            },
+          ],
+        },
+        expectedStatus: 502,
+        expectedCode: "AI_TRUNCATED",
+        expectedRetryable: true,
+      },
+    ];
+
+    for (const item of failureResponses) {
+      mockGenerateContent.mockResolvedValueOnce(item.response);
+      const res = await postAiPreview(
+        new Request(
+          `http://localhost:3000/api/leads/${VALID_LEAD_ID}/ai-suggestions/preview`,
+          {
+            method: "POST",
+            headers: { cookie },
+          },
+        ),
+        { params: Promise.resolve({ id: VALID_LEAD_ID }) },
+      );
+
+      expect(res.status, item.label).toBe(item.expectedStatus);
+      const body = await res.json();
+      expect(body.previewToken, item.label).toBeUndefined();
+      expect(body.previewExpiresAt, item.label).toBeUndefined();
+      expect(body.error.code, item.label).toBe(item.expectedCode);
+      expect(body.error.retryable, item.label).toBe(item.expectedRetryable);
+      expect(body.error.diagnostics, item.label).toBeUndefined();
+    }
   });
 
   it("ensures no client component imports Gemini SDK, server AI modules, or GEMINI_API_KEY", () => {

@@ -143,12 +143,13 @@ export async function generateCallSuggestionPreview(
   const client = deps.client ?? getGeminiClient(apiKey);
 
   try {
-    const rawOutput = await invokeGeminiStructuredAnalysis({
-      client,
-      model,
-      timeoutMs: env.GEMINI_TIMEOUT_MS,
-      input,
-    });
+    const { output: rawOutput, diagnostics } =
+      await invokeGeminiStructuredAnalysis({
+        client,
+        model,
+        timeoutMs: env.GEMINI_TIMEOUT_MS,
+        input,
+      });
     const verified = verifyAndNormalizeAiOutput(rawOutput, input);
     const latencyMs = Math.max(0, Math.round(clock() - startedAt));
 
@@ -160,6 +161,7 @@ export async function generateCallSuggestionPreview(
       validationPassed: true,
       latencyMs,
       downgradedFieldsCount: verified.grounding.downgradedFields.length,
+      diagnostics,
     });
 
     return {
@@ -184,14 +186,21 @@ export async function generateCallSuggestionPreview(
             true,
           );
 
+    const validationFailed =
+      mapped.code === "AI_INVALID_OUTPUT" ||
+      mapped.code === "AI_EMPTY_RESPONSE" ||
+      mapped.code === "AI_TRUNCATED" ||
+      mapped.code === "AI_BLOCKED";
+
     logAiOperation({
       sourceMode: "gemini",
       modelName: model,
       status: "failed",
       category: mapped.code,
-      validationPassed: mapped.code !== "AI_INVALID_OUTPUT",
+      validationPassed: !validationFailed,
       latencyMs: Math.max(0, Math.round(clock() - startedAt)),
       downgradedFieldsCount: 0,
+      diagnostics: mapped.diagnostics,
     });
 
     throw mapped;

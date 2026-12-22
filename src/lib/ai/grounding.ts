@@ -77,12 +77,9 @@ export function verifyAndNormalizeAiOutput(
       downgradedFields.push("interestLevel", "interestEvidence");
     }
   } else if (interestEvidence !== null) {
-    if (isPhraseInNotes(interestEvidence, input.notes)) {
-      interestEvidenceVerified = true;
-    } else {
-      interestEvidence = null;
-      downgradedFields.push("interestEvidence");
-    }
+    // Migration 0002 enforces: insufficient_evidence => ai_interest_evidence IS NULL.
+    interestEvidence = null;
+    downgradedFields.push("interestEvidence");
   }
 
   // 2. Verify follow-up evidence and timestamp

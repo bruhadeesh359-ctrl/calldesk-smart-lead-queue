@@ -3,6 +3,7 @@
 import { AlertCircle, CheckCircle2, Info, RotateCcw, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
+import type { SaveAiReviewResponseDto } from "@/lib/ai/schemas";
 import {
   filterRankedLeads,
   type LeadDetailDto,
@@ -370,6 +371,23 @@ export function WorkspaceShell({
     });
   }
 
+  async function handleAiSuggestionSaved(
+    leadId: string,
+    saved: SaveAiReviewResponseDto,
+  ) {
+    await fetchLeadDetail(leadId);
+    setNotice({
+      tone: "success",
+      message: saved.idempotentReplay
+        ? "AI review was already saved earlier — no duplicate entry created."
+        : saved.suggestion.reviewStatus === "dismissed"
+          ? "AI suggestion dismissed and recorded in Supabase."
+          : saved.suggestion.wasEdited
+            ? "Edited AI suggestion approved and saved to Supabase."
+            : "AI suggestion approved and saved to Supabase.",
+    });
+  }
+
   const noticeClass =
     notice?.tone === "error"
       ? "border-overdue-border bg-overdue-bg text-overdue-fg"
@@ -492,8 +510,7 @@ export function WorkspaceShell({
                 leads · masked phone numbers only).
               </span>
               <span>
-                Calls and outcomes persist across reloads. Gemini AI assistance
-                arrives in Phase 4.
+                Calls and caller-approved AI reviews persist in Supabase.
               </span>
             </footer>
           </>
@@ -515,6 +532,9 @@ export function WorkspaceShell({
         }}
         onToggleOptOut={(leadId, next) => void handleToggleOptOut(leadId, next)}
         onCallSaved={(leadId, saved) => void handleCallSaved(leadId, saved)}
+        onAiSuggestionSaved={(leadId, saved) =>
+          void handleAiSuggestionSaved(leadId, saved)
+        }
         onUnauthorized={redirectToLogin}
       />
     </div>

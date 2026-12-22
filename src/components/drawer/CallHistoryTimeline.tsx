@@ -3,13 +3,33 @@
 import { CalendarClock, History, Sparkles } from "lucide-react";
 import { TABULAR_NUMS_CLASS, formatInterestLevel } from "@/lib/domain/format";
 import type { AiSuggestion, CallLog } from "@/lib/domain/schemas";
-import { formatUtcToIstDateTime } from "@/lib/domain/time";
+import {
+  formatUtcToIstDateTime,
+  formatUtcToIstShortDateTime,
+} from "@/lib/domain/time";
 import { cn } from "@/lib/utils";
 import { OutcomeBadge } from "@/components/workspace/badges";
 
 interface CallHistoryTimelineProps {
   callLogs: CallLog[];
   aiSuggestions: AiSuggestion[];
+}
+
+function formatSuggestionReviewLabel(suggestion: AiSuggestion): string {
+  if (suggestion.reviewStatus === "accepted") return "Approved";
+  if (suggestion.reviewStatus === "edited" || suggestion.wasEdited) {
+    return "Approved · Edited";
+  }
+  if (suggestion.reviewStatus === "dismissed") return "Dismissed";
+  return "Pending review — not approved";
+}
+
+function formatOriginalInterest(suggestion: AiSuggestion): string {
+  if (suggestion.aiInterestInsufficient) return "Insufficient evidence";
+  if (suggestion.aiInterestLevel) {
+    return formatInterestLevel(suggestion.aiInterestLevel);
+  }
+  return "Unrated";
 }
 
 export function CallHistoryTimeline({
@@ -98,7 +118,7 @@ export function CallHistoryTimeline({
                   ) : null}
 
                   {suggestion && suggestion.status === "succeeded" ? (
-                    <div className="mt-2.5 rounded-md border border-border bg-surface-muted/60 px-2.5 py-2 text-[11px] leading-4 text-ink-secondary">
+                    <div className="mt-2.5 space-y-1.5 rounded-md border border-border bg-surface-muted/60 px-2.5 py-2 text-[11px] leading-4 text-ink-secondary">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <span className="inline-flex items-center gap-1 font-semibold text-navy">
                           <Sparkles
@@ -106,24 +126,67 @@ export function CallHistoryTimeline({
                             aria-hidden="true"
                           />
                           {suggestion.sourceMode === "mock"
-                            ? "Saved AI suggestion (Mock)"
-                            : "Saved AI suggestion (Gemini)"}
+                            ? suggestion.promptVersion.startsWith("seed-")
+                              ? "Seeded Mock AI"
+                              : "Mock AI"
+                            : `Gemini${suggestion.modelName ? ` · ${suggestion.modelName}` : ""}`}
                         </span>
-                        {suggestion.aiInterestLevel ? (
-                          <span className="text-[10px] font-medium text-ink-muted">
-                            AI rated: {formatInterestLevel(suggestion.aiInterestLevel)}
-                          </span>
-                        ) : null}
+                        <span
+                          className={cn(
+                            "rounded-full border px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap",
+                            suggestion.reviewStatus === "pending"
+                              ? "border-warm-border bg-warm-bg text-warm-fg"
+                              : suggestion.reviewStatus === "dismissed"
+                                ? "border-border-strong bg-surface text-ink-secondary"
+                                : "border-interested-border bg-interested-bg text-interested-fg",
+                          )}
+                        >
+                          {formatSuggestionReviewLabel(suggestion)}
+                        </span>
                       </div>
-                      <p className="mt-1">
-                        {suggestion.reviewedSummary ?? suggestion.aiSummary}
-                      </p>
-                      {suggestion.reviewStatus !== "pending" ? (
-                        <span className="mt-1 inline-block text-[10px] text-ink-muted">
-                          Review: {suggestion.reviewStatus}
-                          {suggestion.wasEdited ? " · edited by caller" : ""}
-                        </span>
+
+                      {suggestion.reviewStatus === "dismissed" ? (
+                        <p className="text-ink-muted">
+                          Original AI: {suggestion.aiSummary}
+                        </p>
+                      ) : (
+                        <p className="text-navy">
+                          {suggestion.reviewedSummary ?? suggestion.aiSummary}
+                        </p>
+                      )}
+
+                      {suggestion.wasEdited ? (
+                        <p className="border-t border-border/70 pt-1 text-[10px] text-ink-muted">
+                          <strong className="font-medium text-ink-secondary">
+                            Original AI:
+                          </strong>{" "}
+                          {suggestion.aiSummary} ({formatOriginalInterest(suggestion)})
+                        </p>
+                      ) : (
+                        <p className="text-[10px] text-ink-muted">
+                          AI interest: {formatOriginalInterest(suggestion)}
+                        </p>
+                      )}
+
+                      {suggestion.aiFollowUpSourcePhrase ? (
+                        <p className="text-[10px] text-ink-muted">
+                          Follow-up phrase: &ldquo;
+                          {suggestion.aiFollowUpSourcePhrase}&rdquo;
+                        </p>
                       ) : null}
+
+                      <p
+                        className={cn(
+                          "text-[10px] text-ink-muted",
+                          TABULAR_NUMS_CLASS,
+                        )}
+                      >
+                        Generated{" "}
+                        {formatUtcToIstShortDateTime(suggestion.createdAt)}
+                        {suggestion.reviewedAt
+                          ? ` · Reviewed ${formatUtcToIstShortDateTime(suggestion.reviewedAt)}`
+                          : ""}
+                      </p>
                     </div>
                   ) : null}
                 </div>

@@ -301,9 +301,12 @@ export const AiSuggestionSchema = z
 
     aiSummary: z.string().max(240).nullable(),
     aiInterestLevel: InterestLevelSchema.nullable(),
+    aiInterestInsufficient: z.boolean().default(false),
+    aiInterestEvidence: z.string().max(240).nullable().default(null),
     aiSuggestedAction: z.string().max(280).nullable(),
     aiSuggestedFollowUpAt: NullableFollowUpTimestampSchema,
     aiFollowUpSourcePhrase: z.string().max(240).nullable(),
+    aiReasoning: z.string().max(320).nullable().default(null),
     followUpDroppedUngrounded: z.boolean(),
     followUpNeedsManualTime: z.boolean(),
 
@@ -318,26 +321,33 @@ export const AiSuggestionSchema = z
   })
   .superRefine((s, ctx) => {
     if (s.status === "succeeded") {
+      const interestValid =
+        (s.aiInterestLevel !== null && !s.aiInterestInsufficient) ||
+        (s.aiInterestLevel === null &&
+          s.aiInterestInsufficient &&
+          s.aiInterestEvidence === null);
       if (
         s.errorCode !== null ||
         s.errorMessage !== null ||
         s.aiSummary === null ||
-        s.aiInterestLevel === null ||
-        s.aiSuggestedAction === null
+        !interestValid
       ) {
         ctx.addIssue({
           code: "custom",
           message:
-            "Succeeded AI suggestion requires summary, interest, action, and null error fields.",
+            "Succeeded AI suggestion requires summary, valid interest/insufficient flag, and null error fields.",
         });
       }
     } else if (
       s.errorCode === null ||
       s.aiSummary !== null ||
       s.aiInterestLevel !== null ||
+      s.aiInterestInsufficient ||
+      s.aiInterestEvidence !== null ||
       s.aiSuggestedAction !== null ||
       s.aiSuggestedFollowUpAt !== null ||
       s.aiFollowUpSourcePhrase !== null ||
+      s.aiReasoning !== null ||
       s.followUpDroppedUngrounded ||
       s.followUpNeedsManualTime
     ) {
@@ -419,33 +429,43 @@ export const AiSuggestionSchema = z
         });
       }
     } else if (s.reviewStatus === "accepted") {
+      const exactMatch =
+        s.reviewedSummary === s.aiSummary &&
+        s.reviewedInterestLevel === s.aiInterestLevel &&
+        s.reviewedNextAction === s.aiSuggestedAction &&
+        s.reviewedFollowUpAt === s.aiSuggestedFollowUpAt;
       if (
         s.status !== "succeeded" ||
         s.reviewedSummary === null ||
-        s.reviewedInterestLevel === null ||
-        s.reviewedNextAction === null ||
+        !exactMatch ||
         s.reviewedAt === null ||
         s.wasEdited
       ) {
         ctx.addIssue({
           code: "custom",
           message:
-            "Accepted suggestion requires succeeded status, reviewed fields, reviewedAt, and wasEdited=false.",
+            "Accepted suggestion must match original AI fields verbatim with wasEdited=false.",
         });
       }
-    } else if (
-      s.status !== "succeeded" ||
-      s.reviewedSummary === null ||
-      s.reviewedInterestLevel === null ||
-      s.reviewedNextAction === null ||
-      s.reviewedAt === null ||
-      !s.wasEdited
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "Edited suggestion requires succeeded status, reviewed fields, reviewedAt, and wasEdited=true.",
-      });
+    } else {
+      const hasAnyDiff =
+        s.reviewedSummary !== s.aiSummary ||
+        s.reviewedInterestLevel !== s.aiInterestLevel ||
+        s.reviewedNextAction !== s.aiSuggestedAction ||
+        s.reviewedFollowUpAt !== s.aiSuggestedFollowUpAt;
+      if (
+        s.status !== "succeeded" ||
+        s.reviewedSummary === null ||
+        !hasAnyDiff ||
+        s.reviewedAt === null ||
+        !s.wasEdited
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Edited suggestion requires at least one modified field, reviewedSummary, reviewedAt, and wasEdited=true.",
+        });
+      }
     }
   });
 

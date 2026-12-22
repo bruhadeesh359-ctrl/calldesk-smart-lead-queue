@@ -1015,10 +1015,13 @@ export function createStaticPreviewFixture(nowUtc: Date): StaticPreviewFixture {
       aiSummary:
         "Customer reviewed GST summary with accountant and requested a follow-up before Surat trip.",
       aiInterestLevel: "warm",
+      aiInterestInsufficient: false,
+      aiInterestEvidence: null,
       aiSuggestedAction:
         "Call Priya with the GST document checklist and confirm preferred callback window.",
       aiSuggestedFollowUpAt: isoAt(priyaDueMs),
       aiFollowUpSourcePhrase: "follow-up call before travelling to Surat",
+      aiReasoning: null,
       followUpDroppedUngrounded: false,
       followUpNeedsManualTime: false,
       reviewStatus: "pending",
@@ -1045,10 +1048,13 @@ export function createStaticPreviewFixture(nowUtc: Date): StaticPreviewFixture {
       aiSummary:
         "Responsive lead comparing two lenders for ₹12L machinery loan; requested document checklist.",
       aiInterestLevel: "hot",
+      aiInterestInsufficient: false,
+      aiInterestEvidence: null,
       aiSuggestedAction:
         "Follow up promptly to confirm checklist receipt and timeline for submitting documents.",
       aiSuggestedFollowUpAt: null,
       aiFollowUpSourcePhrase: null,
+      aiReasoning: null,
       followUpDroppedUngrounded: false,
       followUpNeedsManualTime: false,
       reviewStatus: "accepted",
@@ -1076,10 +1082,13 @@ export function createStaticPreviewFixture(nowUtc: Date): StaticPreviewFixture {
       latencyMs: 0,
       aiSummary: "Explored ₹5L business overdraft option for upcoming quarter.",
       aiInterestLevel: "warm",
+      aiInterestInsufficient: false,
+      aiInterestEvidence: null,
       aiSuggestedAction:
         "Check back once Q1 working-capital requirements are finalized.",
       aiSuggestedFollowUpAt: null,
       aiFollowUpSourcePhrase: null,
+      aiReasoning: null,
       followUpDroppedUngrounded: false,
       followUpNeedsManualTime: false,
       reviewStatus: "accepted",

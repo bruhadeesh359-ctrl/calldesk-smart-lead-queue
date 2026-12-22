@@ -4,6 +4,7 @@ import {
   CallOutcomeSchema,
   InterestLevelSchema,
   MAX_CALL_NOTES_LENGTH,
+  type AiSuggestion,
 } from "@/lib/domain/schemas";
 import { UtcTimestampSchema } from "@/lib/domain/time";
 
@@ -134,4 +135,54 @@ export interface AiPreviewResponseDto {
   persisted: false;
   suggestion: AiAnalysisOutput;
   grounding: AiGroundingReport;
+  previewToken?: string;
+  previewExpiresAt?: string;
+}
+
+/**
+ * Caller submission for saving an approved or dismissed AI review.
+ * Original AI values are NEVER accepted from the browser — they are extracted
+ * strictly from the verified signed `previewToken`. `wasEdited` is derived
+ * inside PostgreSQL.
+ */
+export const SaveAiReviewInputSchema = z
+  .object({
+    previewToken: z.string().trim().min(10).max(8192),
+    action: z.enum(["approve", "dismiss"]),
+    reviewedSummary: z.string().trim().min(1).max(240).nullable(),
+    reviewedInterestLevel: InterestLevelSchema.nullable(),
+    reviewedNextAction: z.string().trim().min(1).max(280).nullable(),
+    reviewedFollowUpAt: z.iso.datetime({ offset: true }).nullable(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    if (input.action === "dismiss") {
+      if (
+        input.reviewedSummary !== null ||
+        input.reviewedInterestLevel !== null ||
+        input.reviewedNextAction !== null ||
+        input.reviewedFollowUpAt !== null
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Dismissed suggestions must not include reviewed fields.",
+        });
+      }
+      return;
+    }
+
+    if (input.reviewedSummary === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reviewedSummary"],
+        message: "Reviewed summary is required before approving.",
+      });
+    }
+  });
+
+export type SaveAiReviewInput = z.infer<typeof SaveAiReviewInputSchema>;
+
+export interface SaveAiReviewResponseDto {
+  idempotentReplay: boolean;
+  suggestion: AiSuggestion;
 }
