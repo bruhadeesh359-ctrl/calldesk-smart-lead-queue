@@ -1,10 +1,10 @@
 # CallDesk — Smart Lead Queue
 
-**An AI-assisted telecaller workspace for prioritising leads, logging call outcomes, managing follow-ups, and reviewing grounded AI suggestions.**
+**An AI-assisted telecaller workspace for prioritising follow-ups, recording calls, and reviewing grounded AI suggestions.**
 
 > Built for the Finequs AI Engineer Internship Challenge. CallDesk focuses on one telecaller and one reliable workflow: know who to call next, record what happened, and preserve the context for the next interaction.
 
-**Demo:**  
+**Demo:** Pending deployment  
 **Reviewer access:** A single shared PIN is used. The PIN will be shared privately with reviewers and is not published in this repository.
 
 ---
@@ -266,10 +266,3 @@ Potential next improvements include atomic login rate-limit increments, server-s
 - **Repository:** Add the GitHub URL after the repository is created and pushed.
 
 The application is intended to be deployed using a free-tier host where available. If hosting is unavailable, use the local setup instructions above and provide a short walkthrough.
-
-
-## Live Demo
-
-**Application:** https://calldesk-smart-lead-queue.vercel.app/login
-
-**Access:** Reviewer PIN will be shared privately with the Finequs team.
