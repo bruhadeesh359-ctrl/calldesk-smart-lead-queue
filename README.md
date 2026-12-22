@@ -266,3 +266,10 @@ Potential next improvements include atomic login rate-limit increments, server-s
 - **Repository:** Add the GitHub URL after the repository is created and pushed.
 
 The application is intended to be deployed using a free-tier host where available. If hosting is unavailable, use the local setup instructions above and provide a short walkthrough.
+
+
+## Live Demo
+
+**Application:** https://calldesk-smart-lead-queue.vercel.app/login
+
+**Access:** Reviewer PIN will be shared privately with the Finequs team.
