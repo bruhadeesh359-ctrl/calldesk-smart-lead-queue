@@ -22,7 +22,9 @@ export function CallHistoryTimeline({
 
   const suggestionsByCall = new Map<string, AiSuggestion>();
   for (const suggestion of aiSuggestions) {
-    suggestionsByCall.set(suggestion.callLogId, suggestion);
+    if (!suggestionsByCall.has(suggestion.callLogId)) {
+      suggestionsByCall.set(suggestion.callLogId, suggestion);
+    }
   }
 
   return (
@@ -74,9 +76,7 @@ export function CallHistoryTimeline({
                   <p
                     className={cn(
                       "mt-2 text-xs leading-5",
-                      hasNotes
-                        ? "text-navy"
-                        : "italic text-ink-muted",
+                      hasNotes ? "text-navy" : "italic text-ink-muted",
                     )}
                   >
                     {hasNotes ? call.notes : "No notes recorded"}
@@ -105,7 +105,9 @@ export function CallHistoryTimeline({
                             className="h-3 w-3 text-accent"
                             aria-hidden="true"
                           />
-                          Historical sample AI note
+                          {suggestion.sourceMode === "mock"
+                            ? "Saved AI suggestion (Mock)"
+                            : "Saved AI suggestion (Gemini)"}
                         </span>
                         {suggestion.aiInterestLevel ? (
                           <span className="text-[10px] font-medium text-ink-muted">
@@ -116,6 +118,12 @@ export function CallHistoryTimeline({
                       <p className="mt-1">
                         {suggestion.reviewedSummary ?? suggestion.aiSummary}
                       </p>
+                      {suggestion.reviewStatus !== "pending" ? (
+                        <span className="mt-1 inline-block text-[10px] text-ink-muted">
+                          Review: {suggestion.reviewStatus}
+                          {suggestion.wasEdited ? " · edited by caller" : ""}
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>

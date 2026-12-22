@@ -1,33 +1,18 @@
 "use client";
 
-import { Info, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, RotateCcw, X } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  formatLeadSource,
-  getActiveDisplayInterest,
-} from "@/lib/domain/format";
-import { matchesMaskedPhoneQuery } from "@/lib/domain/phone";
-import { rankLeads } from "@/lib/domain/ranking";
-import type {
-  CallLog,
-  CallOutcome,
-  LeadRecord,
-  RankedLead,
-} from "@/lib/domain/schemas";
-import {
-  createStaticPreviewFixture,
-  type StaticPreviewFixture,
-} from "@/lib/domain/static-preview-leads";
-import { isSameIstDay } from "@/lib/domain/time";
-import {
-  applyCallOutcomeTransition,
-  applyOptOutTransition,
-} from "@/lib/domain/transitions";
-import type { AiPreviewDraft } from "@/components/drawer/AiAssistancePanel";
+  filterRankedLeads,
+  type LeadDetailDto,
+  type LogCallResponseDto,
+  type WorkspaceSnapshotDto,
+} from "@/lib/db/dto";
+import type { RankedLead } from "@/lib/domain/schemas";
 import { LeadDrawer } from "@/components/drawer/LeadDrawer";
 import {
   DailyOverviewStrip,
-  type DailyOverviewMetrics,
   type OverviewFilterKey,
 } from "./DailyOverviewStrip";
 import { LeadTable } from "./LeadTable";
@@ -46,39 +31,194 @@ const DEFAULT_FILTERS: LeadFilterState = {
   interest: "all",
 };
 
-function makeLocalUuid(prefix: number, seq: number): string {
-  return `${prefix}0000000-0000-4000-8000-${String(seq).padStart(12, "0")}`;
-}
-
 interface WorkspaceShellProps {
-  initialAsOfUtc: string;
+  initialData: WorkspaceSnapshotDto | null;
+  initialError: string | null;
 }
 
-export function WorkspaceShell({ initialAsOfUtc }: WorkspaceShellProps) {
-  // Build the entire fixture once from the single server-provided timestamp
-  // so SSR and client hydration stay 100% consistent with zero Date.now() drift.
-  const [snapshot, setSnapshot] = useState<StaticPreviewFixture>(() =>
-    createStaticPreviewFixture(new Date(initialAsOfUtc)),
+interface NoticeState {
+  tone: "info" | "success" | "error";
+  message: string;
+}
+
+function readApiErrorMessage(body: unknown, fallback: string): string {
+  if (
+    body &&
+    typeof body === "object" &&
+    "error" in body &&
+    typeof (body as { error?: { message?: unknown } }).error?.message ===
+      "string"
+  ) {
+    return (body as { error: { message: string } }).error.message;
+  }
+  return fallback;
+}
+
+export function WorkspaceShell({
+  initialData,
+  initialError,
+}: WorkspaceShellProps) {
+  const router = useRouter();
+  const [snapshot, setSnapshot] = useState<WorkspaceSnapshotDto | null>(
+    initialData,
   );
-  const [leads, setLeads] = useState<LeadRecord[]>(() => snapshot.leads);
-  const [callLogs, setCallLogs] = useState<CallLog[]>(() => snapshot.callLogs);
-  const [aiDrafts, setAiDrafts] = useState<Record<string, AiPreviewDraft>>({});
-  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
-  const [filters, setFilters] = useState<LeadFilterState>(DEFAULT_FILTERS);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(
+    initialError,
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const nextCallSeqRef = useRef(100);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
 
-  // Reuse Phase 1 deterministic ranking engine directly with the single snapshot clock.
-  const queue = useMemo(
-    () => rankLeads(leads, snapshot.asOfDate),
-    [leads, snapshot.asOfDate],
+  const [filters, setFilters] = useState<LeadFilterState>(DEFAULT_FILTERS);
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [detailState, setDetailState] = useState<{
+    leadId: string | null;
+    data: LeadDetailDto | null;
+    isLoading: boolean;
+    error: string | null;
+  }>({
+    leadId: null,
+    data: null,
+    isLoading: false,
+    error: null,
+  });
+  const [isUpdatingOptOut, setIsUpdatingOptOut] = useState(false);
+  const [optOutError, setOptOutError] = useState<string | null>(null);
+
+  const detailRequestSeqRef = useRef(0);
+
+  const redirectToLogin = useCallback(() => {
+    router.replace("/login");
+    router.refresh();
+  }, [router]);
+
+  const fetchWorkspace = useCallback(
+    async (options?: { showSuccessNotice?: boolean }) => {
+      setIsRefreshing(true);
+      try {
+        const response = await fetch("/api/workspace", {
+          method: "GET",
+          cache: "no-store",
+        });
+
+        if (response.status === 401) {
+          redirectToLogin();
+          return false;
+        }
+
+        let body: unknown = null;
+        try {
+          body = await response.json();
+        } catch {
+          body = null;
+        }
+
+        if (!response.ok) {
+          const message = readApiErrorMessage(
+            body,
+            "Unable to refresh leads from Supabase right now. Please retry.",
+          );
+          setWorkspaceError(message);
+          setNotice({ tone: "error", message });
+          return false;
+        }
+
+        setSnapshot(body as WorkspaceSnapshotDto);
+        setWorkspaceError(null);
+        if (options?.showSuccessNotice) {
+          setNotice({
+            tone: "info",
+            message: "Queue and lead metrics refreshed from Supabase.",
+          });
+        }
+        return true;
+      } catch {
+        const message =
+          "Network error while refreshing workspace. Please retry.";
+        setWorkspaceError(snapshot ? null : message);
+        setNotice({ tone: "error", message });
+        return false;
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [redirectToLogin, snapshot],
   );
 
-  const allRanked = useMemo<RankedLead[]>(
-    () => [...queue.actionable, ...queue.upcoming, ...queue.excluded],
-    [queue],
+  const fetchLeadDetail = useCallback(
+    async (leadId: string) => {
+      const requestId = ++detailRequestSeqRef.current;
+      setOptOutError(null);
+      setDetailState((prev) => ({
+        leadId,
+        data: prev.leadId === leadId ? prev.data : null,
+        isLoading: true,
+        error: null,
+      }));
+
+      try {
+        const response = await fetch(
+          `/api/leads/${encodeURIComponent(leadId)}`,
+          {
+            method: "GET",
+            cache: "no-store",
+          },
+        );
+
+        if (requestId !== detailRequestSeqRef.current) return;
+
+        if (response.status === 401) {
+          redirectToLogin();
+          return;
+        }
+
+        let body: unknown = null;
+        try {
+          body = await response.json();
+        } catch {
+          body = null;
+        }
+
+        if (!response.ok) {
+          setDetailState({
+            leadId,
+            data: null,
+            isLoading: false,
+            error: readApiErrorMessage(
+              body,
+              "Unable to load lead history right now. Please retry.",
+            ),
+          });
+          return;
+        }
+
+        setDetailState({
+          leadId,
+          data: body as LeadDetailDto,
+          isLoading: false,
+          error: null,
+        });
+      } catch {
+        if (requestId !== detailRequestSeqRef.current) return;
+        setDetailState({
+          leadId,
+          data: null,
+          isLoading: false,
+          error: "Network error while loading lead history. Please retry.",
+        });
+      }
+    },
+    [redirectToLogin],
   );
+
+  const allRanked = useMemo<RankedLead[]>(() => {
+    if (!snapshot) return [];
+    return [
+      ...snapshot.queue.actionable,
+      ...snapshot.queue.upcoming,
+      ...snapshot.queue.excluded,
+    ];
+  }, [snapshot]);
 
   const rankedById = useMemo(() => {
     const map = new Map<string, RankedLead>();
@@ -88,93 +228,10 @@ export function WorkspaceShell({ initialAsOfUtc }: WorkspaceShellProps) {
     return map;
   }, [allRanked]);
 
-  const metrics = useMemo<DailyOverviewMetrics>(() => {
-    const overdueCallbacks = queue.actionable.filter(
-      (item) => item.tier === "overdue_callback",
-    ).length;
-    const dueLaterToday = queue.upcoming.filter(
-      (item) =>
-        item.lead.nextFollowUpAt !== null &&
-        isSameIstDay(item.lead.nextFollowUpAt, snapshot.asOfUtc),
-    ).length;
-    const callsLoggedToday = callLogs.filter((call) =>
-      isSameIstDay(call.occurredAt, snapshot.asOfUtc),
-    ).length;
-
-    return {
-      overdueCallbacks,
-      dueLaterToday,
-      actionableLeads: queue.actionable.length,
-      callsLoggedToday,
-      excludedLeads: queue.excluded.length,
-    };
-  }, [queue, callLogs, snapshot.asOfUtc]);
-
   const filteredItems = useMemo(() => {
-    const query = filters.search.trim().toLowerCase();
-
-    return allRanked.filter((item) => {
-      const { lead } = item;
-
-      if (filters.bucket === "actionable" && item.bucket !== "actionable") {
-        return false;
-      }
-      if (
-        filters.bucket === "overdue" &&
-        item.tier !== "overdue_callback"
-      ) {
-        return false;
-      }
-      if (filters.bucket === "upcoming" && item.bucket !== "upcoming") {
-        return false;
-      }
-      if (
-        filters.bucket === "due_today" &&
-        !(
-          item.bucket === "upcoming" &&
-          lead.nextFollowUpAt !== null &&
-          isSameIstDay(lead.nextFollowUpAt, snapshot.asOfUtc)
-        )
-      ) {
-        return false;
-      }
-      if (filters.bucket === "excluded" && item.bucket !== "excluded") {
-        return false;
-      }
-
-      if (filters.status !== "all" && lead.status !== filters.status) {
-        return false;
-      }
-      if (filters.source !== "all" && lead.source !== filters.source) {
-        return false;
-      }
-
-      if (filters.interest !== "all") {
-        const activeInterest = lead.isOptedOut
-          ? null
-          : getActiveDisplayInterest(lead.status, lead.interestLevel);
-        if (filters.interest === "none" && activeInterest !== null) {
-          return false;
-        }
-        if (filters.interest !== "none" && activeInterest !== filters.interest) {
-          return false;
-        }
-      }
-
-      if (query.length > 0) {
-        const nameMatch = lead.customerName.toLowerCase().includes(query);
-        const sourceMatch = formatLeadSource(lead.source)
-          .toLowerCase()
-          .includes(query);
-        const phoneMatch = matchesMaskedPhoneQuery(lead.phoneMasked, query);
-        if (!nameMatch && !sourceMatch && !phoneMatch) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [allRanked, filters, snapshot.asOfUtc]);
+    if (!snapshot) return [];
+    return filterRankedLeads(allRanked, filters, snapshot.asOfUtc);
+  }, [allRanked, filters, snapshot]);
 
   const hasActiveFilters =
     filters.search.trim().length > 0 ||
@@ -194,29 +251,32 @@ export function WorkspaceShell({ initialAsOfUtc }: WorkspaceShellProps) {
             ? "excluded"
             : null;
 
-  const selectedRankedLead = selectedLeadId
-    ? (rankedById.get(selectedLeadId) ?? null)
-    : null;
+  const selectedRankedLead = useMemo(() => {
+    if (!selectedLeadId) return null;
+    if (
+      detailState.leadId === selectedLeadId &&
+      detailState.data?.rankedLead
+    ) {
+      return detailState.data.rankedLead;
+    }
+    return rankedById.get(selectedLeadId) ?? null;
+  }, [selectedLeadId, detailState, rankedById]);
 
-  const selectedLeadCalls = useMemo(
-    () =>
-      selectedLeadId
-        ? callLogs.filter((call) => call.leadId === selectedLeadId)
-        : [],
-    [callLogs, selectedLeadId],
-  );
-
-  const selectedLeadAiSuggestions = useMemo(
-    () =>
-      selectedLeadId
-        ? snapshot.aiSuggestions.filter((s) => s.leadId === selectedLeadId)
-        : [],
-    [selectedLeadId, snapshot.aiSuggestions],
-  );
+  const activeDetail =
+    selectedLeadId && detailState.leadId === selectedLeadId
+      ? detailState
+      : null;
 
   const handleCloseDrawer = useCallback(() => {
+    detailRequestSeqRef.current += 1;
     setSelectedLeadId(null);
+    setOptOutError(null);
   }, []);
+
+  function handleSelectLead(leadId: string) {
+    setSelectedLeadId(leadId);
+    void fetchLeadDetail(leadId);
+  }
 
   function handleSelectMetricFilter(key: OverviewFilterKey) {
     setFilters((prev) => ({
@@ -233,194 +293,229 @@ export function WorkspaceShell({ initialAsOfUtc }: WorkspaceShellProps) {
     setFilters(DEFAULT_FILTERS);
   }
 
-  function handleRefresh() {
-    setIsRefreshing(true);
-    const fresh = createStaticPreviewFixture(new Date());
-    setSnapshot(fresh);
-    setLeads(fresh.leads);
-    setCallLogs(fresh.callLogs);
-    setAiDrafts({});
-    setSelectedLeadId(null);
-    setNotice(
-      "Preview snapshot refreshed with current IST time from static fixture (no network or database call).",
-    );
-    window.setTimeout(() => setIsRefreshing(false), 350);
+  async function handleRefresh() {
+    const ok = await fetchWorkspace({ showSuccessNotice: true });
+    if (ok && selectedLeadId) {
+      void fetchLeadDetail(selectedLeadId);
+    }
   }
 
-  function handleSignOutClick() {
-    setNotice(
-      "Sign-out is a visual preview control. PIN login and server-side sessions will be implemented in Phase 3.",
-    );
+  async function handleSignOut() {
+    setIsSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      redirectToLogin();
+    }
   }
 
-  function handleToggleOptOut(leadId: string, nextOptOut: boolean) {
-    const target = leads.find((l) => l.id === leadId);
-    if (!target) return;
-    const result = applyOptOutTransition(
-      target,
-      nextOptOut,
-      nextOptOut ? "Marked opted out in preview" : null,
-      snapshot.asOfDate,
-    );
-    if (!result.ok) return;
-    setLeads((prev) =>
-      prev.map((lead) => (lead.id === leadId ? result.value : lead)),
-    );
+  async function handleToggleOptOut(leadId: string, nextOptOut: boolean) {
+    setIsUpdatingOptOut(true);
+    setOptOutError(null);
+    try {
+      const response = await fetch(`/api/leads/${encodeURIComponent(leadId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          isOptedOut: nextOptOut,
+          optOutReason: nextOptOut ? "Opted out by telecaller" : null,
+        }),
+      });
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      let body: unknown = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+
+      if (!response.ok) {
+        setOptOutError(
+          readApiErrorMessage(
+            body,
+            "Unable to update contact preference right now. Please retry.",
+          ),
+        );
+        return;
+      }
+
+      await Promise.all([fetchWorkspace(), fetchLeadDetail(leadId)]);
+      setNotice({
+        tone: "success",
+        message: nextOptOut
+          ? "Lead marked opted out and removed from contact recommendations."
+          : "Lead contact permission restored.",
+      });
+    } catch {
+      setOptOutError(
+        "Network error while updating contact preference. Please retry.",
+      );
+    } finally {
+      setIsUpdatingOptOut(false);
+    }
   }
 
-  function handleSavePreviewCall(
-    leadId: string,
-    input: {
-      outcome: CallOutcome;
-      notes: string;
-      followUpAtUtc: string | null;
-      reopenConfirmed: boolean;
-    },
-  ) {
-    const target = leads.find((l) => l.id === leadId);
-    if (!target) return;
-    const result = applyCallOutcomeTransition(
-      target,
-      {
-        outcome: input.outcome,
-        notes: input.notes,
-        followUpAtUtc: input.followUpAtUtc,
-        reopenConfirmed: input.reopenConfirmed,
-      },
-      snapshot.asOfDate,
-    );
-    if (!result.ok) return;
-
-    const seq = nextCallSeqRef.current;
-    nextCallSeqRef.current += 1;
-
-    const newCall: CallLog = {
-      id: makeLocalUuid(2, seq),
-      leadId,
-      clientRequestId: makeLocalUuid(3, seq),
-      outcome: result.value.callLogDraft.outcome,
-      notes: result.value.callLogDraft.notes,
-      requestedFollowUpAt: result.value.callLogDraft.requestedFollowUpAt,
-      occurredAt: result.value.callLogDraft.occurredAt,
-      createdAt: result.value.callLogDraft.occurredAt,
-    };
-
-    setLeads((prev) =>
-      prev.map((lead) => (lead.id === leadId ? result.value.lead : lead)),
-    );
-    setCallLogs((prev) => [newCall, ...prev]);
-  }
-
-  function handleSaveAiDraft(leadId: string, draft: AiPreviewDraft) {
-    setAiDrafts((prev) => ({ ...prev, [leadId]: draft }));
-  }
-
-  function handleResetAiDraft(leadId: string) {
-    setAiDrafts((prev) => {
-      const next = { ...prev };
-      delete next[leadId];
-      return next;
+  async function handleCallSaved(leadId: string, saved: LogCallResponseDto) {
+    await Promise.all([fetchWorkspace(), fetchLeadDetail(leadId)]);
+    setNotice({
+      tone: "success",
+      message: saved.idempotentReplay
+        ? "Call was already saved earlier — no duplicate entry created."
+        : "Call saved to Supabase. Queue order and history updated.",
     });
   }
+
+  const noticeClass =
+    notice?.tone === "error"
+      ? "border-overdue-border bg-overdue-bg text-overdue-fg"
+      : notice?.tone === "success"
+        ? "border-interested-border bg-interested-bg text-interested-fg"
+        : "border-accent-border bg-accent-soft text-accent";
 
   return (
     <div className="min-h-screen bg-canvas">
       <WorkspaceHeader
-        asOfUtc={snapshot.asOfUtc}
+        asOfUtc={snapshot?.asOfUtc ?? null}
         isRefreshing={isRefreshing}
-        onRefresh={handleRefresh}
-        onSignOutClick={handleSignOutClick}
+        isSigningOut={isSigningOut}
+        onRefresh={() => void handleRefresh()}
+        onSignOutClick={() => void handleSignOut()}
       />
 
       <main className="mx-auto max-w-[1440px] space-y-4 px-4 py-4 sm:px-5 min-[1360px]:px-6 sm:py-5">
         {notice ? (
           <div
-            role="status"
-            className="flex items-center justify-between gap-3 rounded-lg border border-accent-border bg-accent-soft px-3.5 py-2 text-xs text-accent"
+            role={notice.tone === "error" ? "alert" : "status"}
+            className={`flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2 text-xs ${noticeClass}`}
           >
             <span className="flex items-center gap-2">
-              <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {notice}
+              {notice.tone === "error" ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : notice.tone === "success" ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              {notice.message}
             </span>
             <button
               type="button"
               onClick={() => setNotice(null)}
               aria-label="Dismiss message"
-              className="rounded p-0.5 hover:bg-accent/10"
+              className="rounded p-0.5 hover:bg-black/5"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         ) : null}
 
-        <DailyOverviewStrip
-          metrics={metrics}
-          activeMetricFilter={activeMetricFilter}
-          onSelectFilter={handleSelectMetricFilter}
-        />
-
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[304px_minmax(0,1fr)] min-[1360px]:grid-cols-[356px_minmax(0,1fr)] min-[1360px]:gap-5">
-          <NextCallQueue
-            actionable={queue.actionable}
-            upcoming={queue.upcoming}
-            asOfUtc={snapshot.asOfUtc}
-            selectedLeadId={selectedLeadId}
-            onSelectLead={setSelectedLeadId}
-          />
-
+        {!snapshot ? (
           <section
-            aria-label="Today's leads table"
-            className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-card"
+            aria-label="Database error"
+            className="mx-auto mt-6 max-w-lg rounded-xl border border-overdue-border bg-surface p-8 text-center shadow-card"
           >
-            <LeadTableToolbar
-              filters={filters}
-              counts={{
-                all: allRanked.length,
-                actionable: queue.actionable.length,
-                upcoming: queue.upcoming.length,
-                excluded: queue.excluded.length,
-              }}
-              visibleCount={filteredItems.length}
-              totalCount={allRanked.length}
-              hasActiveFilters={hasActiveFilters}
-              onChange={handleFilterChange}
-              onReset={handleResetFilters}
+            <AlertCircle
+              className="mx-auto h-8 w-8 text-overdue-fg"
+              aria-hidden="true"
             />
-
-            <LeadTable
-              items={filteredItems}
-              asOfUtc={snapshot.asOfUtc}
-              selectedLeadId={selectedLeadId}
-              onSelectLead={setSelectedLeadId}
-              onResetFilters={handleResetFilters}
-            />
+            <h1 className="mt-3 text-base font-semibold text-navy">
+              Unable to load workspace leads
+            </h1>
+            <p className="mt-1.5 text-xs leading-5 text-ink-secondary">
+              {workspaceError ??
+                "The database could not be reached. No static preview data is shown."}
+            </p>
+            <button
+              type="button"
+              onClick={() => void fetchWorkspace()}
+              disabled={isRefreshing}
+              className="mt-5 inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-semibold text-surface transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{isRefreshing ? "Retrying..." : "Retry Loading Leads"}</span>
+            </button>
           </section>
-        </div>
+        ) : (
+          <>
+            <DailyOverviewStrip
+              metrics={snapshot.summary}
+              activeMetricFilter={activeMetricFilter}
+              onSelectFilter={handleSelectMetricFilter}
+            />
 
-        <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-2 text-[11px] text-ink-muted">
-          <span>
-            Synthetic preview dataset ({allRanked.length} fictional leads · no
-            real phone numbers or customer records).
-          </span>
-          <span>
-            Changes stay in browser memory only — reset on page reload.
-          </span>
-        </footer>
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[304px_minmax(0,1fr)] min-[1360px]:grid-cols-[356px_minmax(0,1fr)] min-[1360px]:gap-5">
+              <NextCallQueue
+                actionable={snapshot.queue.actionable}
+                upcoming={snapshot.queue.upcoming}
+                asOfUtc={snapshot.asOfUtc}
+                selectedLeadId={selectedLeadId}
+                onSelectLead={handleSelectLead}
+              />
+
+              <section
+                aria-label="Today's leads table"
+                className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-card"
+              >
+                <LeadTableToolbar
+                  filters={filters}
+                  counts={{
+                    all: allRanked.length,
+                    actionable: snapshot.queue.actionable.length,
+                    upcoming: snapshot.queue.upcoming.length,
+                    excluded: snapshot.queue.excluded.length,
+                  }}
+                  visibleCount={filteredItems.length}
+                  totalCount={allRanked.length}
+                  hasActiveFilters={hasActiveFilters}
+                  onChange={handleFilterChange}
+                  onReset={handleResetFilters}
+                />
+
+                <LeadTable
+                  items={filteredItems}
+                  asOfUtc={snapshot.asOfUtc}
+                  selectedLeadId={selectedLeadId}
+                  onSelectLead={handleSelectLead}
+                  onResetFilters={handleResetFilters}
+                />
+              </section>
+            </div>
+
+            <footer className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-2 text-[11px] text-ink-muted">
+              <span>
+                Connected to Supabase PostgreSQL ({allRanked.length} synthetic
+                leads · masked phone numbers only).
+              </span>
+              <span>
+                Calls and outcomes persist across reloads. Gemini AI assistance
+                arrives in Phase 4.
+              </span>
+            </footer>
+          </>
+        )}
       </main>
 
       <LeadDrawer
         rankedLead={selectedRankedLead}
-        callLogs={selectedLeadCalls}
-        aiSuggestions={selectedLeadAiSuggestions}
-        savedAiDraft={
-          selectedLeadId ? (aiDrafts[selectedLeadId] ?? null) : null
-        }
-        asOfUtc={snapshot.asOfDate}
+        callLogs={activeDetail?.data?.callLogs ?? []}
+        aiSuggestions={activeDetail?.data?.aiSuggestions ?? []}
+        isLoadingDetail={Boolean(activeDetail?.isLoading)}
+        detailError={activeDetail?.error ?? null}
+        isUpdatingOptOut={isUpdatingOptOut}
+        optOutError={optOutError}
+        asOfUtc={snapshot ? new Date(snapshot.asOfUtc) : new Date(0)}
         onClose={handleCloseDrawer}
-        onToggleOptOut={handleToggleOptOut}
-        onSavePreviewCall={handleSavePreviewCall}
-        onSaveAiDraft={handleSaveAiDraft}
-        onResetAiDraft={handleResetAiDraft}
+        onRetryDetail={() => {
+          if (selectedLeadId) void fetchLeadDetail(selectedLeadId);
+        }}
+        onToggleOptOut={(leadId, next) => void handleToggleOptOut(leadId, next)}
+        onCallSaved={(leadId, saved) => void handleCallSaved(leadId, saved)}
+        onUnauthorized={redirectToLogin}
       />
     </div>
   );

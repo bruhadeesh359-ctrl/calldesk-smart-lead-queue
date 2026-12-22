@@ -9,12 +9,15 @@ const SupabaseEnvSchema = z.object({
     .min(1, "SUPABASE_SECRET_KEY is required"),
 });
 
-const ServerEnvSchema = SupabaseEnvSchema.extend({
+const AuthEnvSchema = z.object({
   APP_PIN: z.string().min(1, "APP_PIN is required"),
   SESSION_SECRET: z
     .string()
     .min(32, "SESSION_SECRET must be at least 32 characters"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
+});
+
+const ServerEnvSchema = SupabaseEnvSchema.extend(AuthEnvSchema.shape).extend({
   AI_MODE: z.enum(["gemini", "mock"]).default("gemini"),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().trim().min(1).optional(),
@@ -26,11 +29,13 @@ const ServerEnvSchema = SupabaseEnvSchema.extend({
   APP_TIMEZONE: z.string().trim().min(1).default("Asia/Kolkata"),
 });
 
+export type AuthEnv = z.infer<typeof AuthEnvSchema>;
 export type SupabaseEnv = z.infer<typeof SupabaseEnvSchema>;
 export type ServerEnv = z.infer<typeof ServerEnvSchema>;
 
 let cachedEnv: ServerEnv | null = null;
 let cachedSupabaseEnv: SupabaseEnv | null = null;
+let cachedAuthEnv: AuthEnv | null = null;
 
 function formatSafeEnvIssues(error: z.ZodError): string {
   // Emit ONLY variable names and generic validation messages — never raw values.
@@ -40,6 +45,30 @@ function formatSafeEnvIssues(error: z.ZodError): string {
       return `${key}: ${issue.message}`;
     })
     .join("; ");
+}
+
+/**
+ * Validates and returns authentication-only server environment variables lazily.
+ * Fails closed if APP_PIN or SESSION_SECRET is missing or too short.
+ */
+export function getAuthEnv(source: NodeJS.ProcessEnv = process.env): AuthEnv {
+  if (source === process.env && cachedAuthEnv) {
+    return cachedAuthEnv;
+  }
+  const parsed = AuthEnvSchema.safeParse({
+    APP_PIN: source.APP_PIN,
+    SESSION_SECRET: source.SESSION_SECRET,
+    SESSION_TTL_HOURS: source.SESSION_TTL_HOURS,
+  });
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid auth environment configuration: ${formatSafeEnvIssues(parsed.error)}`,
+    );
+  }
+  if (source === process.env) {
+    cachedAuthEnv = parsed.data;
+  }
+  return parsed.data;
 }
 
 /**

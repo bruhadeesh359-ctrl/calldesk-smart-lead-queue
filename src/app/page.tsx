@@ -1,10 +1,38 @@
+import { redirect } from "next/navigation";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+import { getSessionFromCookies } from "@/lib/auth/session";
+import type { WorkspaceSnapshotDto } from "@/lib/db/dto";
+import { fetchWorkspaceSnapshot } from "@/lib/db/queries";
+import { getSupabaseAdminClient } from "@/lib/db/supabase";
 
-// Compute one preview timestamp per request on the server so SSR and client
-// hydration always match without displaying a stale hardcoded build date.
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const initialAsOfUtc = new Date().toISOString();
-  return <WorkspaceShell initialAsOfUtc={initialAsOfUtc} />;
+export default async function HomePage() {
+  let session = null;
+  try {
+    session = await getSessionFromCookies();
+  } catch {
+    redirect("/login");
+  }
+
+  if (!session) {
+    redirect("/login");
+  }
+
+  let initialData: WorkspaceSnapshotDto | null = null;
+  let initialError: string | null = null;
+
+  try {
+    initialData = await fetchWorkspaceSnapshot(
+      getSupabaseAdminClient(),
+      new Date(),
+    );
+  } catch {
+    initialError =
+      "Unable to load leads from Supabase right now. Please retry.";
+  }
+
+  return (
+    <WorkspaceShell initialData={initialData} initialError={initialError} />
+  );
 }

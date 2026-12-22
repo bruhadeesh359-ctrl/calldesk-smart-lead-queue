@@ -1,7 +1,18 @@
 "use client";
 
-import { Ban, Clock, History, PhoneCall, Sparkles, X } from "lucide-react";
+import {
+  AlertCircle,
+  Ban,
+  Clock,
+  History,
+  Loader2,
+  PhoneCall,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { LogCallResponseDto } from "@/lib/db/dto";
 import {
   TABULAR_NUMS_CLASS,
   formatInr,
@@ -10,13 +21,12 @@ import {
 import type {
   AiSuggestion,
   CallLog,
-  CallOutcome,
   RankedLead,
 } from "@/lib/domain/schemas";
 import { formatUtcToIstDateTime } from "@/lib/domain/time";
 import { cn } from "@/lib/utils";
 import { InterestBadge, StatusBadge } from "@/components/workspace/badges";
-import { AiAssistancePanel, type AiPreviewDraft } from "./AiAssistancePanel";
+import { AiAssistancePanel } from "./AiAssistancePanel";
 import { CallHistoryTimeline } from "./CallHistoryTimeline";
 import { CallLogForm } from "./CallLogForm";
 import { LeadControlBar } from "./LeadControlBar";
@@ -25,34 +35,32 @@ interface LeadDrawerProps {
   rankedLead: RankedLead | null;
   callLogs: CallLog[];
   aiSuggestions: AiSuggestion[];
-  savedAiDraft: AiPreviewDraft | null;
+  isLoadingDetail: boolean;
+  detailError: string | null;
+  isUpdatingOptOut: boolean;
+  optOutError: string | null;
   asOfUtc: Date;
   onClose: () => void;
+  onRetryDetail: () => void;
   onToggleOptOut: (leadId: string, nextOptOut: boolean) => void;
-  onSavePreviewCall: (
-    leadId: string,
-    input: {
-      outcome: CallOutcome;
-      notes: string;
-      followUpAtUtc: string | null;
-      reopenConfirmed: boolean;
-    },
-  ) => void;
-  onSaveAiDraft: (leadId: string, draft: AiPreviewDraft) => void;
-  onResetAiDraft: (leadId: string) => void;
+  onCallSaved: (leadId: string, saved: LogCallResponseDto) => void;
+  onUnauthorized: () => void;
 }
 
 export function LeadDrawer({
   rankedLead,
   callLogs,
   aiSuggestions,
-  savedAiDraft,
+  isLoadingDetail,
+  detailError,
+  isUpdatingOptOut,
+  optOutError,
   asOfUtc,
   onClose,
+  onRetryDetail,
   onToggleOptOut,
-  onSavePreviewCall,
-  onSaveAiDraft,
-  onResetAiDraft,
+  onCallSaved,
+  onUnauthorized,
 }: LeadDrawerProps) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -139,7 +147,7 @@ export function LeadDrawer({
     (a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt),
   );
   const latestCall = sortedCalls[0] ?? null;
-  const latestSampleSuggestion =
+  const latestSuggestion =
     aiSuggestions.find((s) => s.status === "succeeded") ?? null;
 
   return (
@@ -254,10 +262,12 @@ export function LeadDrawer({
             {(
               [
                 { id: "log", label: "Log Call", icon: PhoneCall },
-                { id: "ai", label: "AI Preview", icon: Sparkles },
+                { id: "ai", label: "AI Status", icon: Sparkles },
                 {
                   id: "history",
-                  label: `History (${callLogs.length})`,
+                  label: isLoadingDetail
+                    ? "History (...)"
+                    : `History (${callLogs.length})`,
                   icon: History,
                 },
               ] as const
@@ -293,6 +303,8 @@ export function LeadDrawer({
         >
           <LeadControlBar
             lead={lead}
+            isUpdating={isUpdatingOptOut}
+            error={optOutError}
             onToggleOptOut={(next) => onToggleOptOut(lead.id, next)}
           />
 
@@ -301,27 +313,51 @@ export function LeadDrawer({
               key={lead.id}
               lead={lead}
               asOfUtc={asOfUtc}
-              onSavePreviewCall={(input) => onSavePreviewCall(lead.id, input)}
+              onCallSaved={(saved) => onCallSaved(lead.id, saved)}
+              onUnauthorized={onUnauthorized}
             />
           </div>
 
           <div data-drawer-section="ai">
             <AiAssistancePanel
-              key={`${lead.id}-${latestCall?.id ?? "none"}`}
-              leadName={lead.customerName}
               latestCall={latestCall}
-              sampleSuggestion={latestSampleSuggestion}
-              savedDraft={savedAiDraft}
-              onSaveDraft={(draft) => onSaveAiDraft(lead.id, draft)}
-              onResetDraft={() => onResetAiDraft(lead.id)}
+              latestSuggestion={latestSuggestion}
             />
           </div>
 
           <div data-drawer-section="history">
-            <CallHistoryTimeline
-              callLogs={callLogs}
-              aiSuggestions={aiSuggestions}
-            />
+            {isLoadingDetail && callLogs.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 py-8 text-xs text-ink-secondary">
+                <Loader2
+                  className="h-4 w-4 animate-spin text-accent"
+                  aria-hidden="true"
+                />
+                <span>Loading persisted call history...</span>
+              </div>
+            ) : detailError ? (
+              <div
+                role="alert"
+                className="flex flex-col items-center gap-2.5 rounded-lg border border-overdue-border bg-overdue-bg px-4 py-6 text-center text-xs text-overdue-fg"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{detailError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onRetryDetail}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-overdue-border bg-surface px-3 text-xs font-medium text-overdue-fg hover:bg-overdue-bg/60"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Retry History</span>
+                </button>
+              </div>
+            ) : (
+              <CallHistoryTimeline
+                callLogs={callLogs}
+                aiSuggestions={aiSuggestions}
+              />
+            )}
           </div>
         </div>
       </div>

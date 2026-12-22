@@ -6,8 +6,9 @@ import { formatUtcToIstDateTime } from "@/lib/domain/time";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
-  asOfUtc: string;
+  asOfUtc: string | null;
   isRefreshing: boolean;
+  isSigningOut: boolean;
   onRefresh: () => void;
   onSignOutClick: () => void;
 }
@@ -20,11 +21,13 @@ const IST_WEEKDAY_FORMATTER = new Intl.DateTimeFormat("en-US", {
 export function WorkspaceHeader({
   asOfUtc,
   isRefreshing,
+  isSigningOut,
   onRefresh,
   onSignOutClick,
 }: WorkspaceHeaderProps) {
-  const weekday = IST_WEEKDAY_FORMATTER.format(new Date(asOfUtc));
-  const snapshotLabel = `${weekday}, ${formatUtcToIstDateTime(asOfUtc)}`;
+  const snapshotLabel = asOfUtc
+    ? `${IST_WEEKDAY_FORMATTER.format(new Date(asOfUtc))}, ${formatUtcToIstDateTime(asOfUtc)}`
+    : null;
 
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-surface/95 backdrop-blur-sm">
@@ -51,31 +54,34 @@ export function WorkspaceHeader({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <div
-            className={cn(
-              "hidden items-center gap-1.5 text-xs text-ink-secondary lg:flex",
-              TABULAR_NUMS_CLASS,
-            )}
-            title="Static preview snapshot timestamp (IST)"
-          >
-            <Clock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-            <span>Snapshot · {snapshotLabel}</span>
-          </div>
+          {snapshotLabel ? (
+            <div
+              className={cn(
+                "hidden items-center gap-1.5 text-xs text-ink-secondary lg:flex",
+                TABULAR_NUMS_CLASS,
+              )}
+              title="Last synchronized queue timestamp (IST)"
+            >
+              <Clock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+              <span>Updated · {snapshotLabel}</span>
+            </div>
+          ) : null}
 
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-mock-border bg-mock-bg px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-mock-fg">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-interested-border/80 bg-interested-bg px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-interested-fg">
             <span
               aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-mock-fg"
+              className="h-1.5 w-1.5 rounded-full bg-interested-fg"
             />
-            Static Preview
+            Live · Supabase
           </span>
 
           <button
             type="button"
             onClick={onRefresh}
-            aria-label="Refresh preview workspace"
-            title="Refresh preview view (no network call)"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-muted hover:text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            disabled={isRefreshing}
+            aria-label="Refresh workspace leads"
+            title="Fetch latest leads and queue order from Supabase"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-muted hover:text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
           >
             <RefreshCw
               className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
@@ -87,12 +93,15 @@ export function WorkspaceHeader({
           <button
             type="button"
             onClick={onSignOutClick}
-            aria-label="Sign out preview control"
-            title="Sign-out control (visual preview — authentication arrives in Phase 3)"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted hover:text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            disabled={isSigningOut}
+            aria-label="Sign out of CallDesk"
+            title="End current session and return to PIN login"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-muted hover:text-navy focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden md:inline">Sign out</span>
+            <span className="hidden md:inline">
+              {isSigningOut ? "Signing out..." : "Sign out"}
+            </span>
           </button>
         </div>
       </div>

@@ -127,7 +127,7 @@ export function LeadTable({
       <EmptyState
         icon={SearchX}
         title="No matching leads"
-        description="No leads match your current search or filter combination. Adjust filters or reset to see all 35 preview leads."
+        description="No leads match your current search or filter combination. Adjust filters or reset to see all leads."
         actionLabel="Reset filters"
         onAction={onResetFilters}
       />
